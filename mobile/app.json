@@ -1,0 +1,9 @@
+{
+  "expo":{
+    "name":"PgPos","slug":"annapurana-pg","scheme":"annapurana-pg",
+    "orientation":"portrait","userInterfaceStyle":"light",
+    "android":{"package":"com.annapurana.taramani"},
+    "ios":{"bundleIdentifier":"com.annapurana.taramani"},
+    "plugins":["expo-router","expo-secure-store",["expo-image-picker",{"photosPermission":"Choose a resident profile photo.","cameraPermission":"Take a resident profile photo.","microphonePermission":false}]]
+  }
+}

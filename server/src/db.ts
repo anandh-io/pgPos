@@ -1,0 +1,62 @@
+import 'dotenv/config';
+import {defaults} from './property.js';
+import {prepareLocalMongo} from './localMongo.js';
+import {MongoClient,type Collection,type Document} from 'mongodb';
+import type {Bill, Menu, Resident} from './domain.js';
+
+export async function connect() {
+  const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017';
+  if (process.env.VERCEL) {
+    if (!process.env.MONGODB_URI || !process.env.MONGODB_DB) {
+      throw new Error('Set MONGODB_URI and MONGODB_DB in the Vercel project settings.');
+    }
+  } else {
+    await prepareLocalMongo(uri);
+  }
+  const client = await new MongoClient(uri).connect();
+  return openWorkspace(client);
+}
+export async function openWorkspace(client:MongoClient,workspace='',businessName=defaults.name) {
+  const db = client.db(process.env.MONGODB_DB || 'annapurana_local');
+  function collection<T extends Document>(name:string):Collection<T> {
+    return db.collection<T>(workspace ? 'pg_'+workspace+'_'+name : name);
+  }
+  const accounts=db.collection<{_id:string;ownerName:string;businessName:string;username?:string;profileImage?:string;passwordHash:string;workspace:string}>('ownerAccounts');
+  const residents = collection<Resident>('residents');
+  const rooms = collection<{_id:string;floor:string;room:string;defaultRent:number;ac?:boolean;deleted?:boolean}>('rooms');
+  // Keep the most recent resident's rate as the initial default for legacy rooms.
+  const legacy = await residents.aggregate<{floor:string;room:string;defaultRent:number}>([
+    {$sort:{moveIn:-1,_id:1}},
+    {$group:{_id:{floor:'$floor',room:'$room'},defaultRent:{$first:'$defaultRent'}}},
+    {$project:{_id:0,floor:'$_id.floor',room:'$_id.room',defaultRent:1}},
+  ]).toArray();
+  if (legacy.length) await rooms.bulkWrite(legacy.map(row=>({updateOne:{
+    filter:{_id:JSON.stringify([row.floor,row.room])},update:{$setOnInsert:row},upsert:true,
+  }})));
+  const settings = collection<typeof defaults & {_id:string}>('settings');
+  const floorNumbers = (await rooms.distinct('floor',{deleted:{$ne:true}})).map(Number).filter(n=>Number.isInteger(n) && n<=999);
+  await settings.updateOne({_id:'property'},{$setOnInsert:{...defaults,name:businessName,floors:Math.max(1,...floorNumbers)}},{upsert:true});
+  const bills = collection<Bill>('bills');
+  const owners = collection<{_id:string; password:string;username?:string;ownerName?:string;businessName?:string;profileImage?:string;passwordHash?:string}>('owners');
+  const counters = collection<{_id:string;value:number}>('counters');
+  const sessions = db.collection<{_id:string; expires?:Date;account?:string;residentId?:string;generation?:string}>('sessions');
+  const foods = collection<{_id:string;text:string;photoId:string}>('foods');
+  const mealPhotos = collection<{_id:string;image:string}>('mealPhotos');
+  type MealDetails = Partial<Record<keyof Menu,{type?:string;photoId?:string;foodId?:string}>>;
+  const dailyMenus = collection<{_id:string;meals:Menu;details:MealDetails;override:Partial<Menu>;types:Partial<Record<keyof Menu,string>>}>('dailyMenus');
+  const menus = collection<{_id:string; week:Menu[];details?:MealDetails[]}>('menus');
+  const overrides = collection<{_id:string; meals:Partial<Menu>; details?:MealDetails; types?:Partial<Record<keyof Menu,string>>}>('overrides');
+  const residentAccess = collection<{_id:string;digest:string;generation:string}>("residentAccess");
+  const absences = collection<{_id:string;residentId:string;day:string;meals:string[];resident?:Pick<Resident,'name'|'floor'|'room'|'residentCode'>}>("mealAbsences");
+  await Promise.all([
+    residents.createIndex({residentCode:1},{unique:true,sparse:true}),
+    accounts.createIndex({username:1},{unique:true,sparse:true}),
+    residents.createIndex({name:1,_id:1}),
+    absences.createIndex({day:1}),
+    absences.createIndex({residentId:1,day:-1}),
+    bills.createIndex({residentId:1,month:1}, {unique:true}),
+    bills.createIndex({month:1,floor:1,room:1}),
+    sessions.createIndex({expires:1},{expireAfterSeconds:0}),
+  ]);
+  return {client,accounts,dailyMenus,foods,mealPhotos,settings,counters,rooms,residents,bills,owners,sessions,menus,overrides,absences,residentAccess};
+}

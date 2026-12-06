@@ -1,0 +1,98 @@
+# PgPos
+
+An owner-only Expo app for Annapurana PG in Taramani, Chennai. The three tabs are **Home**, **People**, and **Rent**. The bell opens the in-app notifications list.
+
+## Requirements
+
+- Node.js 22 and npm
+- MongoDB 8 with replica-set support. The API uses transactions for resident and financial writes.
+- An Android phone or emulator with Expo Go for SDK 54, or a compatible iOS simulator or native build. [Expo Go for SDK 54 on Android](https://expo.dev/go?device=true&platform=android&sdkVersion=54) · [Expo Go compatibility](https://docs.expo.dev/troubleshooting/expo-go-version-mismatch/)
+
+## Start on this laptop
+
+From the project root, run `cd server` and `node --import tsx src/index.ts`. With the default loopback URI, PgPos reuses MongoDB on port 27017 or starts the installed project-local binary and initializes a single-node replica set. Local data persists in `server/.local/data`. If using a fresh checkout, provide `mongod` on PATH or install it in `server/.local/bin/`. For Atlas, set `MONGODB_URI` and `MONGODB_DB` in `server/.env` before starting the backend.
+
+A fresh database needs an owner. Set `OWNER_USERNAME` and `OWNER_PASSWORD` in `.env`, then run `node --import tsx src/setup.ts owner` from `server/` once. For the local `annapurana_demo` database, `node --import tsx src/setup.ts seed` loads the fictional profiles.
+
+## Optional Docker setup
+
+With Docker, run these commands once from any directory. This database listens on loopback.
+
+```bash
+docker run -d --name annapurana-mongo -p 127.0.0.1:27017:27017 -v annapurana-mongo:/data/db mongo:8 mongod --replSet rs0 --bind_ip_all
+docker exec annapurana-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+docker exec annapurana-mongo mongosh --quiet --eval 'db.hello().isWritablePrimary'
+```
+
+Repeat the last command until it prints `true`. For a subsequent session, run `docker start annapurana-mongo`. A locally installed `mongod` also works with `--replSet rs0 --bind_ip 127.0.0.1` and the same replica-set initialization in `mongosh`.
+
+## Start the API
+
+From the workspace root, in one terminal:
+
+```bash
+cd server
+npm ci
+cp .env.example .env
+```
+
+Set a private `OWNER_PASSWORD` of 12–256 characters in `server/.env`. The default username is `owner`. The install uses the checked-in lockfile.
+
+```bash
+npm run owner
+npm run dev
+```
+
+The owner command creates the single account once. The password is hashed with scrypt and a random salt. When the account exists, the command leaves its credentials as created. The API listens on port 4000 and exposes `GET /health` for connectivity checks.
+
+## Start the mobile app
+
+From the workspace root, in another terminal:
+
+```bash
+cd mobile
+npm ci
+cp .env.example .env
+```
+
+Set `EXPO_PUBLIC_API_URL` to the computer’s LAN IP, for example `http://192.168.1.10:4000`. Put the phone and computer on the same Wi-Fi network and check that the phone can open the API’s `/health` URL. Allow ports 4000 and 8081 through the development computer’s firewall if needed. Android Emulator can use `http://10.0.2.2:4000`. An iOS simulator on the API host can use `http://127.0.0.1:4000`.
+
+```bash
+npm start -- --lan
+```
+
+Scan the Expo QR code with the matching Expo Go app or use `npm run android` / `npm run ios` to open a configured simulator. Restart Expo after changing `mobile/.env`. The API address is bundled with the app. Keep credentials and tokens out of mobile environment variables.
+
+## Optional fictional demo
+
+Configure `server/.env` with `MONGODB_DB=annapurana_demo` and a local MongoDB URI, then run these commands in `server/`.
+
+```bash
+npm run owner
+npm run seed
+npm run dev
+```
+
+The seed command accepts only the dedicated demo database on localhost. It adds fictional residents, rooms, bills and a weekly menu.
+
+## Data and billing
+
+- The phone stores the bearer session in Expo SecureStore. The API stores a hash of the token with a 30-day expiration. Signing out revokes the session.
+- Resident photos are resized on the phone and stored inside private MongoDB resident documents. The profile API serves photo bytes through an authenticated endpoint. No public photo folder is required. Protect database access and backups, and use HTTPS for real resident data. The HTTP URLs above are for local development.
+- ID verification records the selected type, status and verification date. Aadhaar is optional.
+- All amounts are integer paise. Floor and room are copied onto each monthly bill and can be corrected on that bill. Existing receipts remain visible when the owner edits monthly totals.
+- Collection totals are by **bill month** and are net of reversals. A receipt keeps its actual payment date. Advances are recorded separately, and their application reduces the balance without increasing collections. Each month is independent. The owner can edit its payable, paid amount and balance, including a negative credit.
+- The regular weekly menu is versioned by its effective date. A date-specific change takes precedence for the selected meal. Historical dates resolve from the schedule and override applicable to that date. Calendar boundaries use Asia/Kolkata.
+
+## Verification
+
+From the workspace root:
+
+```bash
+(cd mobile && npm run check)
+(cd server && npm run check)
+(cd server && TEST_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=rs0' npm test)
+(cd mobile && npx expo export --platform android)
+```
+
+The integration suite requires the local replica set. It creates and cleans up a fresh test database, and starts an API on port 4197. Set `TEST_PORT` if that port is occupied. Running `npm test` without `TEST_MONGODB_URI` runs the domain tests alone.

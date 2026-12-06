@@ -1,0 +1,94 @@
+import 'dotenv/config';
+import {readFile} from 'node:fs/promises';
+import type {Resident} from './domain.js';
+import {randomUUID} from 'node:crypto';
+import {connect} from './db.js';
+import {passwordHash} from './auth.js';
+import {monthNow, today} from './domain.js';
+
+const action = process.argv[2];
+const demoOwner = process.env.MONGODB_DB==='annapurana_demo' && process.env.OWNER_USERNAME==='demo' && process.env.OWNER_PASSWORD==='demo';
+if (action === 'owner' && !demoOwner && (!process.env.OWNER_USERNAME || !/^[^|]{1,100}$/.test(process.env.OWNER_USERNAME.trim()) || (process.env.OWNER_PASSWORD?.length ?? 0) < 12 || (process.env.OWNER_PASSWORD?.length ?? 0) > 256)) {
+  throw new Error('Set OWNER_USERNAME and an OWNER_PASSWORD of 12–256 characters in server/.env.');
+}
+if (action === 'seed') {
+  const uri = process.env.MONGODB_URI ?? '';
+  const local = /^mongodb:\/\/(localhost|127\.0\.0\.1)(:\d+)?(?:[/?]|$)/.test(uri);
+  const atlasDemo = process.argv.includes('--atlas-demo') && uri.startsWith('mongodb+srv://') &&
+    new URL(uri).hostname.endsWith('.mongodb.net');
+  if ((!local && !atlasDemo) || process.env.MONGODB_DB !== 'annapurana_demo') {
+    throw new Error('Use the dedicated annapurana_demo database. Atlas demo seeding requires --atlas-demo.');
+  }
+}
+const db = await connect();
+try {
+  if (action === 'owner') {
+    const credentials = demoOwner ? {username:'demo',password:'demo'} : {password:process.env.OWNER_USERNAME!.trim() + '|' + passwordHash(process.env.OWNER_PASSWORD!)};
+    const result = await db.owners.updateOne({_id:'owner'},{$setOnInsert:credentials},{upsert:true});
+    console.log(result.upsertedCount ? 'Owner created.' : 'Owner already exists.');
+  } else if (action === 'seed') {
+    const demoPhoto = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XWioAAAAASUVORK5CYII=';
+    const breakfast = ['Idli and sambar','Pongal','Dosa and chutney','Upma','Poori masala','Idiyappam','Uttapam'];
+    const names = ['Kavya Raman','Nila Kumar','Maya Das','Asha Nair','Tara Rao',
+      'Arun Mani','Meera Iyer','Kiran Sethi','Priya Dev','Vikram Sen',
+      'Isha Balan','Ravi Anand','Anu Menon','Deepak Roy','Leela Shah',
+      'Sanjay Raj','Divya Paul','Hari Nath','Riya Bose','Naveen Das',
+      'Sana Ali','Gopal Ravi','Pooja Suri','Dev Arora','Neha Gill',
+      'Ajay Soman','Reva Jain','Vivek Lal','Anika Ram','Surya Vinod'];
+    const portraits = await Promise.all(names.map(async (_,i)=>{
+      const bytes = await readFile(new URL('../demo-portraits/'+i+'.jpg',import.meta.url));
+      return 'data:image/jpeg;base64,'+bytes.toString('base64');
+    }));
+    await db.client.withSession(session => session.withTransaction(async () => {
+      for (const [i,name] of names.entries()) {
+        const id = 'demo-' + i;
+        const floor = String(2+Math.floor(i/10));
+        const room = String(Number(floor)*100+1+i%10);
+        const moveIn = new Date(Date.now()-(30+i)*86400000).toISOString().slice(0,10);
+        const number = (prefix:string)=>prefix+String(i).padStart(3,'0');
+        const details = {bed:i%2 ? 'B' : 'A',alternatePhone:number('0000001'),
+          emergency:'Family contact · '+number('0000002'),workplace:['Marina Demo College','Coral Demo Labs','Lotus Demo Studio'][i%3],
+          notes:'Fictional resident for directory testing.'};
+        const profile:Resident = {_id:id,name,phone:number('0000000'),photo:portraits[i],
+          address:(i+1)+' Sample Lane, Demo Nagar, Chennai',idType:'Voter ID',idStatus:'Verified',verifiedOn:moveIn,
+          floor,room,moveIn,defaultRent:850000+(i%4)*25000,revision:0,...details,
+          ledger:[{id:randomUUID(),kind:'advance',amount:100000,date:moveIn}]};
+        const existing = await db.residents.findOne({_id:id},{session});
+        if (!existing) await db.residents.insertOne(profile,{session});
+        else {
+          const updates:Partial<Resident> = {};
+          if (existing.photo===demoPhoto) updates.photo=portraits[i];
+          for (const key of Object.keys(details) as (keyof typeof details)[]) {
+            if (existing[key]===undefined) updates[key]=details[key];
+          }
+          if (Object.keys(updates).length) await db.residents.updateOne({_id:id},{$set:updates},{session});
+        }
+        if (i < 2) await db.bills.updateOne({residentId:id,month:monthNow()},{$setOnInsert:{_id:randomUUID(),floor:'2',room,rent:850000,electricity:30000,entries:i === 0 ? [{id:randomUUID(),kind:'payment',amount:500000,date:today(),method:'UPI'}] : []}},{upsert:true,session});
+        if (i >= 2 && i < 22) {
+          const resident = existing ?? profile;
+          const monthStart = new Date(monthNow()+'-01T00:00:00Z');
+          for (let offset=2;offset>=0;offset--) {
+            const date = new Date(monthStart);
+            date.setUTCMonth(date.getUTCMonth()-offset);
+            const month = date.toISOString().slice(0,7);
+            if (month < resident.moveIn.slice(0,7) || (resident.moveOut && month > resident.moveOut.slice(0,7))) continue;
+            const rent = resident.defaultRent;
+            const payable = rent + 20000;
+            // Historical bills settle in full. Current examples cover each payment state.
+            const amounts = [payable,0,Math.floor(payable/2),payable+50000];
+            const received = offset ? payable : amounts[i%4];
+            const paidOn = offset ? [month+'-05',resident.moveIn].sort().at(-1)! : today();
+            await db.bills.updateOne({residentId:id,month},{$setOnInsert:{
+              _id:randomUUID(),floor:resident.floor,room:resident.room,rent,electricity:20000,
+              entries:received ? [{id:randomUUID(),kind:'payment',amount:received,date:paidOn,method:'UPI',note:'Demo rent receipt'}] : [],
+            }},{upsert:true,session});
+          }
+        }
+      }
+      await db.menus.updateOne({_id:today()},{$setOnInsert:{week:breakfast.map(item=>({breakfast:item,lunch:'Rice, sambar and poriyal',dinner:'Chapati and kurma'}))}},{upsert:true,session});
+    }));
+    console.log('Fictional demo data ready.');
+  } else throw new Error('Choose owner or seed.');
+} finally {
+  await db.client.close();
+}

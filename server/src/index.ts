@@ -1,0 +1,692 @@
+import express, {type Request, type Response, type NextFunction} from 'express';
+import {randomBytes, randomUUID} from 'node:crypto';
+import {MongoServerError,type ClientSession, type Filter} from 'mongodb';
+import {z, ZodError} from 'zod';
+import {AsyncLocalStorage} from 'node:async_hooks';
+import {connect,openWorkspace} from './db.js';
+import {passwordHash,tokenHash, verifyPassword} from './auth.js';
+import {advanceSummary, eligible, monthNow, resolveMenu, summarize, today, type Menu, type Bill, type Entry, type Resident} from './domain.js';
+import {date, label, menu, money, month, note, pagination, photo, profile, reason} from './validation.js';
+
+import {property} from './property.js';
+
+const root = await connect();
+const context=new AsyncLocalStorage<typeof root>();
+const db=new Proxy(root,{get(target,key:keyof typeof root){return (context.getStore() ?? target)[key];}});
+const workspaces=new Map<string,Promise<typeof root>>();
+function workspaceFor(account:{workspace:string;businessName:string}) {
+  let ready=workspaces.get(account.workspace);
+  if(!ready) {
+    ready=openWorkspace(root.client,account.workspace,account.businessName).catch(error=>{workspaces.delete(account.workspace);throw error;});
+    workspaces.set(account.workspace,ready);
+  }
+  return ready;
+}
+async function nextResidentCode(session:ClientSession) {
+  const counter = await db.counters.findOneAndUpdate({_id:'residentCode'},{$inc:{value:1}},{session,upsert:true,returnDocument:'after'});
+  return 'ANP'+String(counter!.value).padStart(3,'0');
+}
+async function assignMissingCode(id:string,session:ClientSession) {
+  const filter = {_id:id,residentCode:{$exists:false}};
+  if (await db.residents.findOne(filter,{session,projection:{_id:1}})) {
+    await db.residents.updateOne(filter,{$set:{residentCode:await nextResidentCode(session)}},{session});
+  }
+}
+for await (const resident of db.residents.find({residentCode:{$exists:false}},{projection:{_id:1}}).sort({moveIn:1,_id:1})) {
+  await db.client.withSession(session=>session.withTransaction(()=>assignMissingCode(resident._id,session)));
+}
+const app = express();
+const pageSize = 20;
+app.disable('x-powered-by');
+app.use(express.json({limit:'2mb'}));
+app.use((_req,res,next) => {res.set('Cache-Control','no-store'); next();});
+class Problem extends Error {
+  constructor(public status:number, message:string) {super(message);}
+}
+function required<T>(value:T|null|undefined, message:string):T {
+  if (value == null) throw new Problem(404,message);
+  return value;
+}
+const loginAttempts = new Map<string,{count:number; until:number}>();
+app.get('/health', (_req,res) => res.json({ok:true}));
+const usernameField=z.string().trim().regex(/^[a-zA-Z][a-zA-Z0-9_.-]{2,39}$/,'Use 3–40 letters, numbers, dots, underscores or hyphens.').transform(value=>value.toLowerCase());
+type LegacyOwner={password:string;username?:string;passwordHash?:string};
+function legacyName(owner:LegacyOwner) {return owner.username ?? owner.password.split('|')[0];}
+function matchesLegacy(owner:LegacyOwner,password:string) {
+  if(owner.passwordHash) return verifyPassword(password,owner.passwordHash);
+  if(owner.password.includes('|')) return verifyPassword(password,owner.password.split('|')[1]);
+  return process.env.MONGODB_DB==='annapurana_demo' && owner.password===password;
+}
+async function reserveName(username:string,session:ClientSession,current?:string,legacyEdit=false) {
+  await root.counters.updateOne({_id:'ownerDirectoryRevision'},{$inc:{value:1}},{upsert:true,session});
+  const other=await root.accounts.findOne({$or:[{_id:username},{username}]},{session,projection:{_id:1}});
+  const legacy=await root.owners.findOne({_id:'owner'},{session,projection:{username:1,password:1}});
+  if(/^anp\d+$/.test(username) || (other && other._id!==current) || (!legacyEdit && legacy && legacyName(legacy).toLowerCase()===username))
+    throw new Problem(409,'That username is already in use.');
+}
+app.post('/owners/register',async (req,res)=>{
+  const input=z.object({ownerName:label,businessName:label,username:usernameField,password:z.string().min(12).max(256)}).parse(req.body);
+  const username=input.username;
+  const hash=passwordHash(input.password);
+  await root.client.withSession(session=>session.withTransaction(async()=>{
+    await reserveName(username,session);
+    await root.accounts.insertOne({_id:username,username,ownerName:input.ownerName,businessName:input.businessName,passwordHash:hash,workspace:randomUUID().replaceAll('-','')},{session});
+  }));
+  res.status(201).json({username});
+});
+app.post('/login', async (req,res) => {
+  const body = z.object({username:label,password:z.string().min(1).max(256)}).parse(req.body);
+  const key = req.ip ?? 'local';
+  const now = Date.now();
+  for (const [address, attempt] of loginAttempts) if (attempt.until <= now) loginAttempts.delete(address);
+  const attempt = loginAttempts.get(key) ?? {count:0,until:now + 60_000};
+  if (attempt.count >= 10) throw new Problem(429,'Too many sign-in attempts. Try again in a minute.');
+  attempt.count++;
+  loginAttempts.set(key,attempt);
+  const [accountName,residentCode] = body.username.split('/');
+  const name=accountName.toLowerCase();
+  // The original account ID remains the stable prefix for resident logins.
+  const account=await root.accounts.findOne(residentCode ? {_id:name} : {$or:[{username:name},{_id:name,username:{$exists:false}}]},{projection:{profileImage:0}});
+  const owner=account ? null : await root.owners.findOne({_id:'owner'});
+  const legacyOwner=owner && legacyName(owner).toLowerCase()===body.username.toLowerCase() && matchesLegacy(owner,body.password);
+  const ownerLogin=account ? !residentCode && body.username.indexOf('/')<0 && verifyPassword(body.password,account.passwordHash) : legacyOwner;
+  const residentName=account ? residentCode : body.username;
+  const tryResident=!ownerLogin && (account ? body.username.split('/').length===2 && /^ANP\d+$/i.test(residentName ?? '') : !body.username.includes('/'));
+  const data=account && (ownerLogin || tryResident) ? await workspaceFor(account) : root;
+  const access = tryResident ? await data.residentAccess.findOne({_id:residentName,digest:tokenHash(body.password)}) : null;
+  const dateParts = /^(\d{2})(\d{2})(\d{4})$/.exec(body.password);
+  const joiningDate = dateParts ? `${dateParts[3]}-${dateParts[2]}-${dateParts[1]}` : undefined;
+  const resident = tryResident && (access || joiningDate) ? await data.residents.findOne({
+    ...(access ? {_id:access._id} : {residentCode:residentName.toUpperCase()}),
+    moveIn:access ? {$lte:today()} : joiningDate,moveOut:{$not:{$lte:today()}},
+  },{projection:{_id:1}}) : null;
+  if (!ownerLogin && !resident) {
+    throw new Problem(401,'Check your username and password.');
+  }
+  loginAttempts.delete(key);
+  const token = randomBytes(32).toString('hex');
+  await db.sessions.insertOne({_id:tokenHash(token),...(account ? {account:account._id} : {}),...(resident ? {residentId:resident._id,...(access ? {generation:access.generation} : {})} : {expires:new Date(now + 30 * 86_400_000)})});
+  res.json({token,role:resident ? 'resident' : 'owner'});
+});
+app.use(async (req,res,next) => {
+  const token = req.get('authorization')?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+  const session = token && await db.sessions.findOne({_id:tokenHash(token),$or:[{expires:{$gt:new Date()}},{residentId:{$exists:true},expires:{$exists:false}}]});
+  if (!session) throw new Problem(401,'Sign in to continue.');
+  res.locals.session = session._id;
+  const account=session.account ? await root.accounts.findOne({_id:session.account},{projection:{profileImage:0,passwordHash:0}}) : null;
+  if(session.account && !account) throw new Problem(401,'Sign in to continue.');
+  res.locals.account=account?._id;
+  return context.run(account ? await workspaceFor(account) : root,async()=>{
+  if (session.residentId) {
+    const active = await db.residents.findOne({_id:session.residentId,moveIn:{$lte:today()},moveOut:{$not:{$lte:today()}}},{projection:{_id:1}});
+    const access = !session.generation || await db.residentAccess.findOne({_id:session.residentId,generation:session.generation},{projection:{_id:1}});
+    if (!active || !access) throw new Problem(401,'Resident access has ended.');
+    res.locals.residentId = session.residentId;
+    const allowed = (req.path === '/meal-absences' && ['GET','POST'].includes(req.method))
+      || (req.method === 'GET' && ['/property','/me/profile','/me/payments','/me/weekly-menu'].includes(req.path))
+      || (req.method === 'GET' && /^\/menu\/\d{4}-\d{2}-\d{2}$/.test(req.path))
+      || (req.method === 'POST' && req.path === '/logout');
+    if (!allowed) throw new Problem(403,'Owner access required.');
+  }
+  next();
+  });
+});
+app.post('/logout', async (_req,res) => {await db.sessions.deleteOne({_id:res.locals.session}); res.json({ok:true});});
+function loginUsername(resident:Resident,account?:string) {
+  return account ? account+'/'+resident.residentCode : resident.residentCode;
+}
+function publicProfile({photo,ledger,revision,...person}:Resident) {
+  return {...person,hasPhoto:Boolean(photo)};
+}
+function page<T>(rows:T[], number:number) {
+  return {items:rows.slice((number - 1) * pageSize,number * pageSize),count:rows.length,page:number,pages:Math.max(1,Math.ceil(rows.length/pageSize))};
+}
+function mutate<T>(id:string, perform:(resident:Resident, bills:Bill[], session:ClientSession)=>Promise<T>) {
+  return db.client.withSession(session => session.withTransaction(async () => {
+    const resident = required(await db.residents.findOneAndUpdate({_id:id},{$inc:{revision:1}},{session,returnDocument:'after'}),'Resident unavailable.');
+    const bills = await db.bills.find({residentId:id},{session}).toArray();
+    return perform(resident,bills,session);
+  }));
+}
+app.get('/owner/profile',async (_req,res)=>{
+  const accountId=res.locals.account;
+  if(accountId) {
+    const account=required(await root.accounts.findOne({_id:accountId},{projection:{ownerName:1,businessName:1,username:1,profileImage:1}}),'Owner unavailable.');
+    return res.json({ownerName:account.ownerName,businessName:account.businessName,username:account.username ?? account._id,profileImage:account.profileImage});
+  }
+  const owner=required(await root.owners.findOne({_id:'owner'}),'Owner unavailable.');
+  const property=await root.settings.findOne({_id:'property'});
+  res.json({ownerName:owner.ownerName ?? '',businessName:property?.name ?? owner.businessName,username:legacyName(owner),profileImage:owner.profileImage});
+});
+app.put('/owner/profile',async (req,res)=>{
+  const data=z.object({ownerName:label,businessName:label,username:usernameField,profileImage:photo.optional()}).strict().parse(req.body);
+  const accountId=res.locals.account;
+  await root.client.withSession(session=>session.withTransaction(async()=>{
+    await reserveName(data.username,session,accountId,!accountId);
+    const result=accountId ? await root.accounts.updateOne({_id:accountId},{$set:data},{session}) :
+      await root.owners.updateOne({_id:'owner'},{$set:data},{session});
+    if(!result.matchedCount) throw new Problem(404,'Owner unavailable.');
+    await db.settings.updateOne({_id:'property'},{$set:{name:data.businessName}},{session});
+  }));
+  res.json({ok:true});
+});
+app.post('/owner/password',async (req,res)=>{
+  const {currentPassword,newPassword}=z.object({currentPassword:z.string().min(1).max(256),newPassword:z.string().min(12).max(256)}).strict().parse(req.body);
+  const accountId=res.locals.account;
+  await root.client.withSession(session=>session.withTransaction(async()=>{
+    if(accountId) {
+      const account=required(await root.accounts.findOne({_id:accountId},{session,projection:{passwordHash:1}}),'Owner unavailable.');
+      if(!verifyPassword(currentPassword,account.passwordHash)) throw new Problem(400,'Current password is incorrect.');
+      await root.accounts.updateOne({_id:accountId},{$set:{passwordHash:passwordHash(newPassword)}},{session});
+    } else {
+      const owner=required(await root.owners.findOne({_id:'owner'},{session}),'Owner unavailable.');
+      if(!matchesLegacy(owner,currentPassword)) throw new Problem(400,'Current password is incorrect.');
+      await root.owners.updateOne({_id:'owner'},{$set:{username:legacyName(owner),password:'',passwordHash:passwordHash(newPassword)}},{session});
+    }
+  }));
+  res.json({ok:true});
+});
+app.get('/property',async (_req,res)=>{
+  res.json(await db.settings.findOne({_id:'property'},{projection:{_id:0}}));
+});
+app.put('/property',async (req,res)=>{
+  const value = property.parse(req.body);
+  const floors = await db.rooms.distinct('floor',{deleted:{$ne:true}});
+  if (floors.some(f=>Number(f)>value.floors)) throw new Problem(400,'A room already exists above that floor count.');
+  await db.client.withSession(session=>session.withTransaction(async()=>{
+    await db.settings.updateOne({_id:'property'},{$set:value},{session});
+    if(res.locals.account) await root.accounts.updateOne({_id:res.locals.account},{$set:{businessName:value.name}},{session});
+    else await root.owners.updateOne({_id:'owner'},{$set:{businessName:value.name}},{session});
+  }));
+  res.json(value);
+});
+app.get('/rooms', async (_req,res) => {
+  res.json(await db.rooms.find({deleted:{$ne:true}},{projection:{_id:0,deleted:0}}).sort({floor:1,room:1}).collation({locale:'en',numericOrdering:true}).toArray());
+});
+async function saveRoom(req:Request,res:Response) {
+  const room = z.object({floor:label,room:label,defaultRent:money,ac:z.boolean().optional()}).parse(req.body);
+  const settings = await db.settings.findOne({_id:'property'});
+  if (!/^(0|[1-9]\d*)$/.test(room.floor) || Number(room.floor)>(settings?.floors ?? 0)) throw new Problem(400,'Choose a configured floor.');
+  const _id = JSON.stringify([room.floor,room.room]);
+  if (req.method==='POST') {
+    try {
+      await db.rooms.updateOne({_id,deleted:true},{$set:room,$unset:{deleted:''}},{upsert:true});
+    } catch (error) {
+      if (error instanceof MongoServerError && error.code===11000) throw new Problem(409,'This room already exists on this floor.');
+      throw error;
+    }
+    res.status(201).json(room);
+    return;
+  }
+  const result = await db.rooms.updateOne({_id,deleted:{$ne:true}},{$set:room});
+  if (!result.matchedCount) throw new Problem(404,'This room is no longer in the directory.');
+  res.json(room);
+}
+app.post('/rooms',saveRoom);
+app.put('/rooms',saveRoom);
+app.delete('/rooms',async (req,res)=>{
+  const {floor,room}=z.object({floor:label,room:label}).parse(req.body);
+  const result=await db.rooms.updateOne({_id:JSON.stringify([floor,room]),deleted:{$ne:true}},{$set:{deleted:true}});
+  if (!result.matchedCount) throw new Problem(404,'This room is no longer in the directory.');
+  res.json({ok:true});
+});
+app.patch('/residents/:id/status', async (req,res) => {
+  const {active} = z.object({active:z.boolean()}).parse(req.body);
+  const result = await db.residents.updateOne({_id:req.params.id}, active
+    ? {$unset:{moveOut:''},$inc:{revision:1}}
+    : {$set:{moveOut:today()},$inc:{revision:1}});
+  if (!result.matchedCount) throw new Problem(404,'Resident unavailable.');
+  res.json({active});
+});
+app.get('/residents', async (req,res) => {
+  const {page:number,q,status} = pagination.extend({q:z.string().trim().max(100).default(''),status:z.enum(['active','moved']).default('active')}).parse(req.query);
+  const term = q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  const filter:Filter<Resident> = {moveOut:status === 'active' ? {$not:{$lte:today()}} : {$lte:today()}};
+  if (term) {
+    const regex = new RegExp(term,'i');
+    filter.$or = [{name:regex},{phone:regex},{floor:regex},{room:regex}];
+  }
+  const result = await db.client.withSession(session => session.withTransaction(async () => {
+    const count = await db.residents.countDocuments(filter,{session});
+    const items = await db.residents.find(filter,{session,projection:{photo:0,ledger:0,revision:0,aadhaarLast4:0,emergencyPhone:0}})
+      .sort({name:1,_id:1}).skip((number - 1) * pageSize).limit(pageSize).toArray();
+    return {items,count,page:number,pages:Math.max(1,Math.ceil(count/pageSize))};
+  }));
+  res.json(result);
+});
+async function roomRate(floor:string,room:string,session:ClientSession) {
+  const record = await db.rooms.findOne({_id:JSON.stringify([floor,room]),deleted:{$ne:true}},{session,projection:{defaultRent:1}});
+  return record?.defaultRent;
+}
+app.post('/residents', async (req,res) => {
+  const {photo,advance,...fields} = profile.parse(req.body);
+  const id = z.string().uuid().parse(req.body.key);
+  if (!photo) throw new Problem(400,'Add a profile photo.');
+  if (fields.moveIn > today()) throw new Problem(400,'Move-in must be today or earlier.');
+  const created = await db.client.withSession(session=>session.withTransaction(async()=>{
+    const previous=await db.residents.findOne({_id:id},{session});
+    if(previous) return previous;
+    const standardRent = await roomRate(fields.floor,fields.room,session);
+    const defaultRent=fields.defaultRent ?? standardRent;
+    if(defaultRent===undefined) throw new Problem(400,'Enter rent or select a priced room.');
+    const resident:Resident = {...fields,defaultRent,_id:id,photo,revision:0,
+      ...(standardRent!==undefined ? {standardRent} : {}),
+      ledger:advance ? [{id:randomUUID(),kind:'advance',amount:advance,date:fields.moveIn}] : []};
+    await db.residents.updateOne({_id:id},{$setOnInsert:resident},{upsert:true,session});
+    await assignMissingCode(id,session);
+    return required(await db.residents.findOne({_id:id},{session}),'Resident unavailable.');
+  }));
+  res.status(201).json({...publicProfile(created),loginUsername:loginUsername(created,res.locals.account)});
+});
+app.get('/residents/:id', async (req,res) => {
+  const result = await db.client.withSession(session => session.withTransaction(async () => {
+    const resident = required(await db.residents.findOne({_id:req.params.id},{session}),'Resident unavailable.');
+    const bills = await db.bills.find({residentId:resident._id},{session}).toArray();
+    if (!resident.residentCode) {
+      await assignMissingCode(resident._id,session);
+      resident.residentCode = (await db.residents.findOne({_id:resident._id},{session,projection:{residentCode:1}}))?.residentCode;
+    }
+    return {...publicProfile(resident),loginUsername:loginUsername(resident,res.locals.account),ledger:resident.ledger,advance:advanceSummary(resident,bills),bills:summarize(bills).reverse()};
+  }));
+  res.json(result);
+});
+app.get('/residents/:id/photo', async (req,res) => {
+  const resident = required(await db.residents.findOne({_id:req.params.id}),'Resident unavailable.');
+  const [header,encoded] = resident.photo.split(',');
+  res.type(header.slice(5,header.indexOf(';'))).send(Buffer.from(encoded,'base64'));
+});
+app.put('/residents/:id', async (req,res) => {
+  const {advance,photo,...fields} = profile.parse(req.body);
+  if (fields.moveIn > today()) throw new Problem(400,'Move-in must be today or earlier.');
+  res.json(await mutate(req.params.id,async (resident,_bills,session) => {
+    const sameRoom = resident.floor===fields.floor && resident.room===fields.room;
+    const standardRent = (sameRoom ? resident.standardRent : undefined) ?? await roomRate(fields.floor,fields.room,session);
+    const defaultRent = fields.defaultRent ?? (sameRoom ? resident.defaultRent : standardRent);
+    if(defaultRent===undefined) throw new Problem(400,'Enter rent or select a priced room.');
+    const updated:Resident = {...fields,defaultRent,...(standardRent!==undefined ? {standardRent} : {}),
+      ...(resident.residentCode ? {residentCode:resident.residentCode} : {}),
+      photo:photo ?? resident.photo,_id:resident._id,ledger:resident.ledger,revision:resident.revision};
+    await db.residents.replaceOne({_id:resident._id},updated,{session});
+    return publicProfile(updated);
+  }));
+});
+app.delete('/residents/:id', async (req,res) => {
+  res.json(await mutate(req.params.id,async (resident,bills,session) => {
+    if (bills.length || resident.ledger.length) {
+      await db.residents.updateOne({_id:resident._id},{$set:{moveOut:resident.moveOut && resident.moveOut <= today() ? resident.moveOut : today()}},{session});
+      return {movedOut:true};
+    }
+    await db.residents.deleteOne({_id:resident._id},{session});
+    return {movedOut:false};
+  }));
+});
+
+async function report(billingMonth:string) {
+  return db.client.withSession(session => session.withTransaction(async () => {
+    const allBills = await db.bills.find({month:billingMonth},{session}).toArray();
+    const ids = [...new Set(allBills.filter(b => b.month === billingMonth).map(b => b.residentId))];
+    const people = await db.residents.find(billingMonth === monthNow() ? {$or:[
+      {_id:{$in:ids}},{moveOut:{$not:{$lte:today()}},moveIn:{$lte:today()}},
+    ]} : {_id:{$in:ids}},{session}).project<Pick<Resident,'_id'|'name'|'floor'|'room'|'defaultRent'>>({name:1,floor:1,room:1,defaultRent:1}).sort({name:1,_id:1}).toArray();
+    const byResident = new Map<string,Bill[]>();
+    for (const bill of allBills) {
+      const list = byResident.get(bill.residentId) ?? [];
+      list.push(bill);
+      byResident.set(bill.residentId,list);
+    }
+    return people.map(person => {
+      const history = summarize(byResident.get(person._id) ?? []);
+      const bill = history.find(b => b.month === billingMonth);
+      const {floor,room} = bill ?? person;
+      return {person,floor,room,bill,status:bill?.status ?? 'Rent entry missing',opening:0};
+    });
+  }));
+}
+app.get('/rent', async (req,res) => {
+  const query = pagination.extend({month,floor:label.optional(),room:label.optional()}).parse(req.query);
+  const all = await report(query.month);
+  const onFloor = all.filter(row => !query.floor || row.floor === query.floor);
+  const rows = onFloor.filter(row => !query.room || row.room === query.room);
+  const totals = rows.reduce((a,{bill}) => {
+    if (!bill) a.missing++;
+    else {
+      if (bill.status === 'Paid') a.paid++;
+      if (bill.status === 'Partly paid') a.partial++;
+      if (bill.status === 'Unpaid') a.unpaid++;
+      a.collected += bill.collected;
+      a.due += Math.max(0,bill.balance);
+    }
+    return a;
+  },{paid:0,partial:0,unpaid:0,missing:0,collected:0,due:0});
+  res.json({...page(rows,query.page),totals,floors:[...new Set(all.map(r=>r.floor))].sort(),rooms:[...new Set(onFloor.map(r=>r.room))].sort()});
+});
+app.put('/residents/:id/bills/:month', async (req,res) => {
+  const billingMonth = month.parse(req.params.month);
+  const input = z.object({floor:label,room:label,rent:money.optional(),electricity:money,paymentMode:z.enum(['Cash','Bank','Hybrid']).optional(),payable:money.optional(),paid:money.optional(),balance:z.number().int().min(-100_000_000).max(100_000_000).optional()}).parse(req.body);
+  if (billingMonth > monthNow()) throw new Problem(400,'Select this month or an earlier month.');
+  res.json(await mutate(req.params.id,async (resident,bills,session) => {
+    const existing = bills.find(b=>b.month === billingMonth);
+    if (!existing && !eligible(resident,billingMonth)) throw new Problem(400,'The resident did not live here in that month.');
+    const sameBillRoom = existing?.floor===input.floor && existing.room===input.room;
+    const sameResidentRoom = resident.floor===input.floor && resident.room===input.room;
+    const standardRent = sameBillRoom ? existing.standardRent : await roomRate(input.floor,input.room,session);
+    const hasAgreement = resident.standardRent===undefined || resident.defaultRent!==resident.standardRent;
+    const rent = input.rent ?? (sameBillRoom ? existing.rent : sameResidentRoom && hasAgreement ? resident.defaultRent : standardRent);
+    if (rent===undefined) throw new Problem(400,'Enter rent or choose a room with a configured price.');
+    const bill:Bill = existing ?? {_id:randomUUID(),residentId:resident._id,month:billingMonth,entries:[],floor:input.floor,room:input.room,rent,electricity:input.electricity};
+    Object.assign(bill,{floor:input.floor,room:input.room,rent,electricity:input.electricity});
+    if (standardRent!==undefined) bill.standardRent=standardRent;
+    else delete bill.standardRent;
+    if (input.paymentMode) bill.paymentMode = input.paymentMode;
+    const totals = summarize([bill])[0];
+    const payableDifference = (input.payable ?? totals.payable) - totals.payable;
+    const paidDifference = (input.paid ?? totals.collected) - totals.collected;
+    const calculated = totals.balance + payableDifference - paidDifference;
+    const edits = [
+      ['adjustment',payableDifference,'Owner edited monthly payable'],
+      ['paidEdit',paidDifference,'Owner edited monthly paid amount'],
+      ['balanceEdit',(input.balance ?? calculated)-calculated,'Owner edited monthly balance'],
+    ] as const;
+    for (const [kind,amount,note] of edits) {
+      if (amount) bill.entries.push({id:randomUUID(),date:today(),kind,amount,note});
+    }
+    if (existing) await db.bills.replaceOne({_id:bill._id},bill,{session});
+    else await db.bills.insertOne(bill,{session});
+    return summarize([bill])[0];
+  }));
+});
+app.delete('/residents/:id/bills/:month',async (req,res) => {
+  const billingMonth = month.parse(req.params.month);
+  res.json(await mutate(req.params.id,async (_resident,bills,session) => {
+    const bill = bills.find(b=>b.month === billingMonth);
+    if (bill?.entries.length) throw new Problem(409,'This bill has activity. Use a charge adjustment to make a correction.');
+    if (bill) await db.bills.deleteOne({_id:bill._id},{session});
+    return {ok:true};
+  }));
+});
+const entryInput = z.discriminatedUnion('kind',[
+  z.object({kind:z.literal('payment'),amount:money.min(1),date,method:z.enum(['Cash','UPI','Bank transfer','Other']),note:note.optional()}),
+  z.object({kind:z.literal('reversal'),reverses:z.string().uuid(),note:reason}),
+  z.object({kind:z.literal('apply'),amount:money.min(1),note:note.optional()}),
+  z.object({kind:z.literal('adjustment'),amount:z.number().int().min(-100_000_000).max(100_000_000).refine(n=>n !== 0),note:reason}),
+]);
+app.post('/residents/:id/bills/:month/entries', async (req,res) => {
+  const billingMonth = month.parse(req.params.month);
+  const key = z.string().uuid().parse(req.body.key);
+  const input = entryInput.parse(req.body);
+  res.json(await mutate(req.params.id,async (resident,bills,session) => {
+    const bill = required(bills.find(b=>b.month === billingMonth),'Save a rent bill first.');
+    const retry = bills.flatMap(b=>b.entries).find(e=>e.id === key);
+    if (retry) {
+      const expected = {...input,...(input.kind === 'reversal' ? {amount:retry.amount} : {})};
+      if (!bill.entries.includes(retry) || Object.entries(expected).some(([field,value]) => retry[field as keyof Entry] !== value)) {
+        throw new Problem(409,'This save key is already used by another transaction.');
+      }
+      return retry;
+    }
+    let entry:Entry;
+    if (input.kind === 'reversal') {
+      const payment = required(bill.entries.find(e=>e.kind === 'payment' && e.id === input.reverses),'Receipt unavailable.');
+      if (bill.entries.some(e=>e.reverses === payment.id)) throw new Problem(409,'This receipt was already reversed.');
+      entry = {...input,id:key,amount:payment.amount,date:today()};
+    } else {
+      if (input.kind === 'payment' && input.date > today()) throw new Problem(400,'Payment date cannot be in the future.');
+      if (input.kind === 'apply') {
+        const {available} = advanceSummary(resident,bills);
+        const balance = summarize(bills).find(b=>b._id === bill._id)?.balance ?? 0;
+        if (input.amount > Math.min(available,balance)) throw new Problem(400,'Advance applied must fit the available advance and bill balance.');
+      }
+      entry = {date:today(),...input,id:key};
+    }
+    await db.bills.updateOne({_id:bill._id},{$push:{entries:entry}},{session});
+    return entry;
+  }));
+});
+app.post('/residents/:id/refund', async (req,res) => {
+  const input = z.object({key:z.string().uuid(),amount:money.min(1),note:reason}).parse(req.body);
+  res.json(await mutate(req.params.id,async (resident,bills,session) => {
+    const retry = resident.ledger.find(e=>e.id === input.key);
+    if (retry) {
+      if (retry.kind !== 'refund' || retry.amount !== input.amount || retry.note !== input.note) throw new Problem(409,'This save key is already used.');
+      return retry;
+    }
+    if (input.amount > advanceSummary(resident,bills).available) throw new Problem(400,'Refund exceeds the available advance.');
+    const entry:Entry = {id:input.key,kind:'refund',date:today(),amount:input.amount,note:input.note};
+    await db.residents.updateOne({_id:resident._id},{$push:{ledger:entry}},{session});
+    return entry;
+  }));
+});
+
+const mealKey = z.enum(['breakfast','lunch','dinner']);
+app.get('/me/profile',async (_req,res)=>{
+  const id=res.locals.residentId;
+  if (!id) throw new Problem(403,'Sign in as a resident.');
+  const person=required(await db.residents.findOne({_id:id},{projection:{
+    name:1,photo:1,residentCode:1,floor:1,room:1,bed:1,moveIn:1,defaultRent:1,phone:1,address:1,emergencyPhone:1,occupation:1,
+  }}),'Resident unavailable.');
+  res.json({...person,loginUsername:loginUsername(person,res.locals.account)});
+});
+app.get('/me/payments',async (req,res)=>{
+  const id=res.locals.residentId;
+  if (!id) throw new Problem(403,'Sign in as a resident.');
+  const resident=required(await db.residents.findOne({_id:id},{projection:{moveIn:1}}),'Resident unavailable.');
+  const joiningMonth=resident.moveIn.slice(0,7);
+  const selected=req.query.month===undefined ? undefined : month.parse(req.query.month);
+  const bills=selected && (selected<joiningMonth || selected>monthNow()) ? [] :
+    await db.bills.find({residentId:id,month:selected ?? {$gte:joiningMonth}}).toArray();
+  const items=summarize(bills).reverse().map(({month,payable,collected,balance,advanceApplied,paymentMode})=>
+    ({month,payable,collected,balance,advanceApplied,paymentMode}));
+  res.json(selected ? {joiningMonth,bill:items[0] ?? null} : items);
+});
+app.get('/meal-headcount',async (req,res)=>{
+  const day = date.parse(req.query.day);
+  const meal = mealKey.parse(req.query.meal);
+  const totals = await db.residents.aggregate<{residents:number;skipping:number}>([
+    {$match:{moveIn:{$lte:day},$or:[{moveOut:{$exists:false}},{moveOut:{$gt:day}}]}},
+    {$lookup:{from:db.absences.collectionName,let:{requestId:{$concat:['$_id','/',day]}},
+      pipeline:[{$match:{$expr:{$eq:['$_id','$$requestId']},meals:meal}},{$project:{_id:1}}],as:'absence'}},
+    {$group:{_id:null,residents:{$sum:1},skipping:{$sum:{$size:'$absence'}}}},
+  ]).next();
+  const residents = totals?.residents ?? 0;
+  const skipping = totals?.skipping ?? 0;
+  res.json({residents,skipping,expected:residents-skipping});
+});
+app.get('/meal-absence-report',async (req,res)=>{
+  const day=date.parse(req.query.day);
+  const rows=await db.absences.aggregate([
+    {$match:{day}},
+    {$lookup:{from:db.residents.collectionName,localField:'residentId',foreignField:'_id',
+      pipeline:[{$project:{name:1,residentCode:1,floor:1,room:1}}],as:'profile'}},
+    {$set:{person:{$ifNull:['$resident',{$first:'$profile'}]}}},
+    {$project:{_id:0,residentId:1,meals:1,name:'$person.name',code:'$person.residentCode',floor:'$person.floor',room:'$person.room'}},
+    {$sort:{name:1,residentId:1}},
+  ]).toArray();
+  res.json(rows);
+});
+app.get('/meal-absences',async (_req,res)=>{
+  if (!res.locals.residentId) throw new Problem(403,'Sign in as a resident.');
+  res.json(await db.absences.find({residentId:res.locals.residentId},{projection:{_id:0,day:1,meals:1}}).sort({day:-1}).toArray());
+});
+app.post('/meal-absences', async (req,res) => {
+  const residentId = res.locals.residentId as string|undefined;
+  if (!residentId) throw new Problem(403,'Sign in as a resident.');
+  const request = z.object({day:date,meals:z.array(mealKey).min(1).max(3)}).strict().parse(req.body);
+  const first = today();
+  const last = new Date(Date.parse(first+'T00:00:00Z')+2*86400000).toISOString().slice(0,10);
+  if (request.day < first || request.day > last) throw new Problem(400,'Choose today or one of the next two days.');
+  const person = required(await db.residents.findOne({_id:residentId},{projection:{moveIn:1,moveOut:1,name:1,residentCode:1,floor:1,room:1}}),'Resident unavailable.');
+  if (person.moveIn > request.day || (person.moveOut && person.moveOut <= request.day)) throw new Problem(400,'Choose a day during the resident’s stay.');
+  await db.absences.updateOne({_id:residentId+'/'+request.day},{
+    $setOnInsert:{residentId,day:request.day,resident:{name:person.name,residentCode:person.residentCode,floor:person.floor,room:person.room}},$addToSet:{meals:{$each:request.meals}},
+  },{upsert:true});
+  res.json({ok:true});
+});
+app.get('/foods',async (_req,res)=>{
+  res.json(await db.foods.find().sort({text:1,_id:1}).toArray());
+});
+app.put('/foods/:id',async (req,res)=>{
+  const id=z.string().uuid().parse(req.params.id);
+  const food=z.object({text:z.string().trim().min(1).max(200),photoId:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);
+  required(await db.mealPhotos.findOne({_id:food.photoId},{projection:{_id:1}}),'Choose an available photo.');
+  await db.foods.updateOne({_id:id},{$set:food},{upsert:true});
+  res.json({_id:id,...food});
+});
+app.post('/meal-photos',async (req,res)=>{
+  const image = photo.parse(req.body.image);
+  const id = tokenHash(image);
+  await db.mealPhotos.updateOne({_id:id},{$setOnInsert:{image}},{upsert:true});
+  res.json({id});
+});
+app.get('/meal-photos/:id',async (req,res)=>{
+  const item = required(await db.mealPhotos.findOne({_id:req.params.id}),'Photo unavailable.');
+  res.json({image:item.image});
+});
+function offsetDay(day:string,offset:number) {
+  return new Date(Date.parse(day+'T00:00:00Z')+offset*86400000).toISOString().slice(0,10);
+}
+async function resolveDay(day:string,session?:ClientSession) {
+  const version=await db.menus.find({_id:{$lte:day}},{session}).sort({_id:-1}).limit(1).next();
+  const override=await db.overrides.findOne({_id:day},{session});
+  const weekday=(new Date(day+'T00:00:00Z').getUTCDay()+6)%7;
+  const details={...version?.details?.[weekday],...override?.details};
+  const types:Partial<Record<keyof Menu,string>>={};
+  for (const meal of ['breakfast','lunch','dinner'] as const) {
+    if (details[meal]?.type) types[meal]=details[meal]?.type;
+  }
+  return {_id:day,meals:resolveMenu(day,version ? [{effective:version._id,week:version.week}] : [],override?.meals),
+    details,types:{...types,...override?.types},override:override?.meals ?? {}};
+}
+function menuTransaction<T>(work:(session:ClientSession)=>Promise<T>) {
+  return db.client.withSession(session=>session.withTransaction(async()=>{
+    await db.counters.updateOne({_id:'menuRevision'},{$inc:{value:1}},{session,upsert:true});
+    return work(session);
+  }));
+}
+async function storeDay(day:string,session:ClientSession) {
+  const snapshot=await resolveDay(day,session);
+  await db.dailyMenus.replaceOne({_id:day},snapshot,{upsert:true,session});
+  return snapshot;
+}
+async function menuForDay(day:string) {
+  const existing=await db.dailyMenus.findOne({_id:day});
+  if(existing) return existing;
+  if(day>offsetDay(today(),1)) return resolveDay(day);
+  return menuTransaction(async session=>(await db.dailyMenus.findOne({_id:day},{session})) ?? await storeDay(day,session));
+}
+app.get('/me/weekly-menu',async (req,res)=>{
+  const first=today();
+  const days=await Promise.all(Array.from({length:7},async (_,index)=>{
+    const day=offsetDay(first,index);
+    const {meals,types,override,details}=await menuForDay(day);
+    const photoIds=Object.fromEntries(Object.entries(details).map(([key,info])=>[key,info.photoId]));
+    return {day,meals,types,override,photoIds};
+  }));
+  if(req.query.includePhotos==='1') {
+    const ids=[...new Set(days.flatMap(day=>Object.values(day.photoIds).filter((id):id is string=>Boolean(id))))];
+    const photos=await db.mealPhotos.find({_id:{$in:ids}}).toArray();
+    res.json({days,photos:Object.fromEntries(photos.map(row=>[row._id,row.image]))});return;
+  }
+  res.json(days);
+});
+app.get('/menu/:date', async (req,res) => {
+  const day=date.parse(req.params.date);
+  const {meals,details,override,types}=await menuForDay(day);
+  const photos:Partial<Record<keyof Menu,string>> = {};
+  const images = await db.mealPhotos.find({_id:{$in:Object.values(details).flatMap(item=>item.photoId ? [item.photoId] : [])}}).toArray();
+  for (const meal of ['breakfast','lunch','dinner'] as const) {
+    const info = details[meal];
+    const image = images.find(row=>row._id===info?.photoId);
+    if (image) photos[meal] = image.image;
+  }
+  res.json({date:day,meals,foodIds:Object.fromEntries(Object.entries(details).map(([meal,info])=>[meal,info.foodId])),types,photos,override});
+});
+app.patch('/menu/:date', async (req,res) => {
+  const day = date.parse(req.params.date);
+  if (day < today()) throw new Problem(400,'Past menus are read-only.');
+  const update = menu.partial().parse(req.body);
+  const fields:Record<string,unknown> = Object.fromEntries(Object.entries(update).map(([key,value])=>['meals.' + key,value]));
+  const types = z.record(mealKey,z.enum(['Veg','Non-veg','Both'])).optional().parse(req.body.types);
+  Object.assign(fields,Object.fromEntries(Object.entries(types ?? {}).map(([key,value])=>['types.'+key,value])));
+  const foods=z.record(mealKey,z.string().uuid().nullable()).optional().parse(req.body.foodIds);
+  for (const [meal,id] of Object.entries(foods ?? {})) {
+    const food=id ? required(await db.foods.findOne({_id:id}),'Choose an available food.') : null;
+    fields['meals.'+meal]=food?.text ?? null;
+    fields['details.'+meal]=food ? {foodId:food._id,photoId:food.photoId} : {};
+  }
+  if (!Object.keys(fields).length) throw new Problem(400,'Choose a meal to change.');
+  await menuTransaction(async session=>{
+    await db.overrides.updateOne({_id:day},{$set:fields},{upsert:true,session});
+    await storeDay(day,session);
+  });
+  res.json({ok:true});
+});
+app.get('/weekly', async (req,res) => {
+  const day = date.parse(req.query.date ?? today());
+  const version = await db.menus.find({_id:{$lte:day}}).sort({_id:-1}).limit(1).next();
+  const scheduled = await db.menus.find({_id:{$gt:today()}},{projection:{_id:1}}).sort({_id:1}).toArray();
+  res.json({effective:version?._id,details:version?.details,scheduled:scheduled.map(v=>v._id),week:version?.week ?? Array.from({length:7},()=>({breakfast:null,lunch:null,dinner:null}))});
+});
+app.put('/weekly/:date', async (req,res) => {
+  const day = date.parse(req.params.date);
+  if (day < today()) throw new Problem(400,'Use today or a future effective date.');
+  const week = z.array(menu).length(7).parse(req.body.week);
+  const details = z.array(z.record(mealKey,z.object({
+    foodId:z.string().uuid().optional(),type:z.enum(['Veg','Non-veg','Both']).optional(),photoId:z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  }))).length(7).optional().parse(req.body.details);
+  if (details) {
+    const foodIds=details.flatMap(row=>Object.values(row).flatMap(info=>info.foodId ? [info.foodId] : []));
+    const foods=await db.foods.find({_id:{$in:foodIds}}).toArray();
+    for (const [dayIndex,row] of details.entries()) {
+      for (const meal of ['breakfast','lunch','dinner'] as const) {
+        const info=row[meal];
+        if (!info?.foodId) continue;
+        const food=required(foods.find(item=>item._id===info.foodId),'Choose an available food.');
+        week[dayIndex][meal]=food.text;
+        info.photoId=food.photoId;
+      }
+    }
+    const ids = [...new Set(details.flatMap(row=>Object.values(row).flatMap(info=>info.photoId ? [info.photoId] : [])))];
+    if (await db.mealPhotos.countDocuments({_id:{$in:ids}})!==ids.length) throw new Problem(400,'Choose an available meal photo.');
+  }
+  await menuTransaction(async session=>{
+    await db.menus.updateOne({_id:day},{$set:{week,...(details ? {details} : {})}},{upsert:true,session});
+    const nextVersion=await db.menus.find({_id:{$gt:day}},{session}).sort({_id:1}).limit(1).next();
+    const affected=await db.dailyMenus.distinct('_id',{_id:{$gte:day,...(nextVersion ? {$lt:nextVersion._id} : {})}},{session});
+    for(const date of new Set([...affected,today(),offsetDay(today(),1),day])) await storeDay(date,session);
+  });
+  res.json({ok:true});
+});
+app.get('/notifications', async (_req,res) => {
+  const current = await report(monthNow());
+  const bills = await db.bills.find().toArray();
+  const people = await db.residents.find().project<Resident>({photo:0}).sort({name:1}).toArray();
+  const items = current.filter(r=>!r.bill).map(r=>({kind:'missing',id:r.person._id,name:r.person.name,month:monthNow(),balance:0}));
+  for (const resident of people) {
+    const ownBills = bills.filter(b=>b.residentId === resident._id);
+    const months = summarize(ownBills);
+    for (const bill of months) {
+      if (bill.balance>0) items.push({kind:'due',id:resident._id,name:resident.name,month:bill.month,balance:bill.balance});
+    }
+    const balance = months.reduce((total,b)=>total+b.balance,0);
+    if (resident.moveOut && resident.moveOut <= today() && (months.some(b=>b.balance!==0) || advanceSummary(resident,ownBills).available > 0)) {
+      items.push({kind:'move-out',id:resident._id,name:resident.name,month:'',balance});
+    }
+  }
+  res.json(items);
+});
+app.use((_req,res) => res.status(404).json({error:'Page unavailable.'}));
+app.use((error:unknown,_req:Request,res:Response,_next:NextFunction) => {
+  if (error instanceof Problem) return res.status(error.status).json({error:error.message});
+  if (error instanceof ZodError) return res.status(400).json({error:error.issues.map(i=>[i.path.join('.'),i.message].filter(Boolean).join(' — ')).join('. ')});
+  if (typeof error === 'object' && error && 'status' in error && (error.status === 413 || error.status === 400)) {
+    return res.status(error.status).json({error:error.status === 413 ? 'Photo or request is too large.' : 'Invalid request body.'});
+  }
+  console.error('Request failed',error instanceof Error ? error.name : 'UnknownError');
+  return res.status(500).json({error:'Unable to save or load data. Try again.'});
+});
+export default app;
+
+if (!process.env.VERCEL) {
+  const port = Number(process.env.PORT ?? 4000);
+  app.listen(port,'0.0.0.0',()=>console.log('Annapurana API listening on port',port));
+}
