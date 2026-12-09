@@ -93,7 +93,7 @@ function ResidentDetail({person,onRefresh,initialMonth,openRent}:{openRent:boole
       </View>
       <SaveState {...save}/>
       {expanded && <>
-      {details.filter(([,value])=>Boolean(value)).map(([label,value])=><View key={label} style={{gap:2}}><Text style={styles.muted}>{label}</Text><Text selectable style={styles.text}>{value}</Text></View>)}
+      {details.filter(([,value])=>Boolean(value)).map(([label,value])=><View key={label} style={styles.detailRow}><Text style={styles.muted}>{label}</Text><Text selectable style={styles.value}>{value}</Text></View>)}
       <Button confirm={person.name+' will be marked '+(moved ? 'active.' : 'inactive.')} title={moved ? 'Set active' : 'Set inactive'} kind={moved ? 'activate' : 'deactivate'} disabled={save.saving}
         onPress={()=>void save.run(async()=>{await call('/residents/'+id+'/status','PATCH',{active:moved});onRefresh();},'Status updated')}/>
       <View style={styles.divider}/>
@@ -106,7 +106,7 @@ function ResidentDetail({person,onRefresh,initialMonth,openRent}:{openRent:boole
       </>}
     </View>
     <View style={styles.card}>
-      <View style={[styles.spread,{flexWrap:'wrap'}]}>
+      <View style={styles.wrapSpread}>
         <Text style={styles.h2}>{month===monthNow() ? 'Current month’s rent' : 'Monthly rent'}</Text>
         <Text style={styles.muted}>{monthLabel(month)}</Text>
       </View>
@@ -132,12 +132,12 @@ function ResidentDetail({person,onRefresh,initialMonth,openRent}:{openRent:boole
     <MonthPicker value={month} onChange={value=>{setRentMessage('');setMonth(value);}}/>
     {sheet && <Modal transparent animationType="slide" visible onRequestClose={()=>setSheet(null)}>
       <KeyboardAvoidingView behavior={Platform.OS==='ios' ? 'padding' : undefined} style={{flex:1,backgroundColor:'#0005',justifyContent:'flex-end'}}>
-        <Pressable accessible={false} style={{flex:1}} onPress={()=>setSheet(null)}/>
+        <Pressable accessible={false} style={styles.fill} onPress={()=>setSheet(null)}/>
         <View accessibilityViewIsModal style={{width:'100%',maxWidth:540,maxHeight:'90%',alignSelf:'center',backgroundColor:c.white,
           borderTopLeftRadius:26,borderTopRightRadius:26,paddingTop:10,paddingBottom:Math.max(16,insets.bottom)}}>
           <View style={{width:38,height:4,borderRadius:2,backgroundColor:c.line,alignSelf:'center'}}/>
           <View style={[styles.spread,{paddingHorizontal:20,paddingVertical:14}]}>
-            <View style={{flex:1}}><Text style={styles.h2}>{selectedBill ? 'Manage rent' : 'Add rent entry'}</Text>
+            <View style={styles.fill}><Text style={styles.h2}>{selectedBill ? 'Manage rent' : 'Add rent entry'}</Text>
               <Text style={styles.muted}>{person.name} · {monthLabel(month)}</Text></View>
             {sheet==='view' && <Button title="Edit" kind="secondary" icon="create-outline" onPress={()=>setSheet('edit')}/>}
             <IconButton icon="close" label="Close rent entry" onPress={()=>setSheet(null)}/>

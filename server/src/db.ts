@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import {defaults} from './property.js';
+import {defaults,placeholderPhone} from './property.js';
 import {prepareLocalMongo} from './localMongo.js';
 import {MongoClient,type Collection,type Document} from 'mongodb';
 import type {Bill, Menu, Resident} from './domain.js';
@@ -21,7 +21,7 @@ export async function openWorkspace(client:MongoClient,workspace='',businessName
   function collection<T extends Document>(name:string):Collection<T> {
     return db.collection<T>(workspace ? 'pg_'+workspace+'_'+name : name);
   }
-  const accounts=db.collection<{_id:string;ownerName:string;businessName:string;username?:string;profileImage?:string;passwordHash:string;workspace:string}>('ownerAccounts');
+  const accounts=db.collection<{_id:string;ownerName:string;businessName:string;username?:string;phoneNumber?:string;profileImage?:string;passwordHash:string;workspace:string}>('ownerAccounts');
   const residents = collection<Resident>('residents');
   const rooms = collection<{_id:string;floor:string;room:string;defaultRent:number;ac?:boolean;deleted?:boolean}>('rooms');
   // Keep the most recent resident's rate as the initial default for legacy rooms.
@@ -37,7 +37,12 @@ export async function openWorkspace(client:MongoClient,workspace='',businessName
   const floorNumbers = (await rooms.distinct('floor',{deleted:{$ne:true}})).map(Number).filter(n=>Number.isInteger(n) && n<=999);
   await settings.updateOne({_id:'property'},{$setOnInsert:{...defaults,name:businessName,floors:Math.max(1,...floorNumbers)}},{upsert:true});
   const bills = collection<Bill>('bills');
-  const owners = collection<{_id:string; password:string;username?:string;ownerName?:string;businessName?:string;profileImage?:string;passwordHash?:string}>('owners');
+  const owners = collection<{_id:string; password:string;username?:string;ownerName?:string;businessName?:string;phoneNumber?:string;profileImage?:string;passwordHash?:string}>('owners');
+  const previousContact=(await settings.findOne({_id:'property'},{projection:{contact:1}}))?.contact;
+  const missingPhone={phoneNumber:{$exists:false}} as const;
+  const initialPhone={$set:{phoneNumber:previousContact || placeholderPhone}};
+  if (workspace) await accounts.updateOne({workspace,...missingPhone},initialPhone);
+  else await owners.updateOne({_id:'owner',...missingPhone},initialPhone);
   const counters = collection<{_id:string;value:number}>('counters');
   const sessions = db.collection<{_id:string; expires?:Date;account?:string;residentId?:string;generation?:string}>('sessions');
   const foods = collection<{_id:string;text:string;photoId:string}>('foods');
@@ -47,7 +52,7 @@ export async function openWorkspace(client:MongoClient,workspace='',businessName
   const menus = collection<{_id:string; week:Menu[];details?:MealDetails[]}>('menus');
   const overrides = collection<{_id:string; meals:Partial<Menu>; details?:MealDetails; types?:Partial<Record<keyof Menu,string>>}>('overrides');
   const residentAccess = collection<{_id:string;digest:string;generation:string}>("residentAccess");
-  const absences = collection<{_id:string;residentId:string;day:string;meals:string[];resident?:Pick<Resident,'name'|'floor'|'room'|'residentCode'>}>("mealAbsences");
+  const absences = collection<{_id:string;residentId:string;day:string;meals:string[];reasons?:Partial<Record<keyof Menu,string>>;resident?:Pick<Resident,'name'|'floor'|'room'|'residentCode'>}>("mealAbsences");
   await Promise.all([
     residents.createIndex({residentCode:1},{unique:true,sparse:true}),
     accounts.createIndex({username:1},{unique:true,sparse:true}),

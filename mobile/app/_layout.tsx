@@ -5,7 +5,8 @@ import {useFonts} from 'expo-font';
 import {Manrope_500Medium} from '@expo-google-fonts/manrope/500Medium';
 import {Manrope_800ExtraBold} from '@expo-google-fonts/manrope/800ExtraBold';
 import {SessionProvider,useSession} from '../src/api';
-import {Status,c} from '../src/ui';
+import {bodyFont,boldFont} from '../src/theme';
+import {Status,c,styles} from '../src/ui';
 import {View} from 'react-native';
 
 export function ErrorBoundary({retry}:ErrorBoundaryProps) {
@@ -14,7 +15,7 @@ export function ErrorBoundary({retry}:ErrorBoundaryProps) {
 
 function Navigation() {
   const {ready,token,role} = useSession();
-  if (!ready) return <View style={{flex:1,justifyContent:'center',backgroundColor:c.paper,paddingHorizontal:24,width:'100%',maxWidth:500,alignSelf:'center'}}><Status busy/></View>;
+  if (!ready) return <View style={[styles.page,styles.frame,styles.gutters,{justifyContent:'center'}]}><Status busy/></View>;
   return <Stack screenOptions={{headerShown:false,contentStyle:{backgroundColor:c.paper}}}>
     <Stack.Protected guard={!token}><Stack.Screen name="index"/></Stack.Protected>
     <Stack.Protected guard={Boolean(token) && role==='owner'}>
@@ -33,7 +34,7 @@ function Navigation() {
   </Stack>;
 }
 export default function Layout() {
-  const [loaded,error] = useFonts({Manrope_500Medium,Manrope_800ExtraBold});
+  const [loaded,error] = useFonts({[bodyFont]:Manrope_500Medium,[boldFont]:Manrope_800ExtraBold});
   if (!loaded && !error) return null;
   return <SessionProvider><StatusBar style="dark"/><Navigation/></SessionProvider>;
 }

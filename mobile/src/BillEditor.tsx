@@ -54,7 +54,7 @@ export function BillEditor({person,bill,path,onSaved,readOnly=false,embedded=fal
       <RentBalance amount={bill.balance}/>
     </View> : <Field editable={!save.saving} label="Balance (₹, negative for credit)" value={balance}
       style={{color:balanceColor(Number(balance))}} onChangeText={setBalance}/>}
-    <View style={{gap:6}}>
+    <View style={styles.fieldGroup}>
       <Text style={styles.label}>Payment method</Text>
       {readOnly ? <Text style={styles.text}>{paymentMode ?? 'Not recorded'}</Text> :
         <View style={styles.wrap}>{(['Cash','Bank','Hybrid'] as const).map(mode=>

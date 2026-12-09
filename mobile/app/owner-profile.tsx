@@ -6,7 +6,7 @@ import {ImageManipulator,SaveFormat} from 'expo-image-manipulator';
 import {useResource,useSession} from '../src/api';
 import {Button,Field,SaveState,Screen,Status,styles,useSave} from '../src/ui';
 
-type Owner={ownerName:string;businessName:string;username:string;profileImage?:string};
+type Owner={phoneNumber?:string;ownerName:string;businessName:string;username:string;profileImage?:string};
 function PasswordForm() {
   const {call}=useSession();
   const save=useSave();
@@ -52,12 +52,13 @@ function ProfileForm({source}:{source:Owner}) {
     <SaveState {...picker}/>
     <Field label="Owner name" value={form.ownerName} onChangeText={ownerName=>setForm({...form,ownerName})}/>
     <Field label="Business name" value={form.businessName} onChangeText={businessName=>setForm({...form,businessName})}/>
+    <Field label="Contact number for residents" keyboardType="phone-pad" value={form.phoneNumber ?? ''} onChangeText={phoneNumber=>setForm({...form,phoneNumber})}/>
     <Field label="Username" autoCapitalize="none" autoCorrect={false} value={form.username} onChangeText={username=>setForm({...form,username})}/>
     <SaveState {...save}/>
     <Button title="Save profile" disabled={picker.saving || save.saving || !form.ownerName.trim() || !form.businessName.trim() || !form.username.trim()}
       onPress={()=>void save.run(async()=>{
         const username=form.username.trim().toLowerCase();
-        await call('/owner/profile','PUT',{ownerName:form.ownerName,businessName:form.businessName,username,profileImage:image || undefined});
+        await call('/owner/profile','PUT',{ownerName:form.ownerName,businessName:form.businessName,username,phoneNumber:form.phoneNumber,profileImage:image || undefined});
         setForm({...form,username,profileImage:photo});setImage('');
       },'Owner profile saved')}/>
   </View><PasswordForm/></>;

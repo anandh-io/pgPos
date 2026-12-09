@@ -8,7 +8,7 @@ import {passwordHash,tokenHash, verifyPassword} from './auth.js';
 import {advanceSummary, eligible, monthNow, resolveMenu, summarize, today, type Menu, type Bill, type Entry, type Resident} from './domain.js';
 import {date, label, menu, money, month, note, pagination, photo, profile, reason} from './validation.js';
 
-import {property} from './property.js';
+import {property,phoneNumber,placeholderPhone} from './property.js';
 
 const root = await connect();
 const context=new AsyncLocalStorage<typeof root>();
@@ -70,7 +70,7 @@ app.post('/owners/register',async (req,res)=>{
   const hash=passwordHash(input.password);
   await root.client.withSession(session=>session.withTransaction(async()=>{
     await reserveName(username,session);
-    await root.accounts.insertOne({_id:username,username,ownerName:input.ownerName,businessName:input.businessName,passwordHash:hash,workspace:randomUUID().replaceAll('-','')},{session});
+    await root.accounts.insertOne({_id:username,username,phoneNumber:placeholderPhone,ownerName:input.ownerName,businessName:input.businessName,passwordHash:hash,workspace:randomUUID().replaceAll('-','')},{session});
   }));
   res.status(201).json({username});
 });
@@ -151,15 +151,15 @@ function mutate<T>(id:string, perform:(resident:Resident, bills:Bill[], session:
 app.get('/owner/profile',async (_req,res)=>{
   const accountId=res.locals.account;
   if(accountId) {
-    const account=required(await root.accounts.findOne({_id:accountId},{projection:{ownerName:1,businessName:1,username:1,profileImage:1}}),'Owner unavailable.');
-    return res.json({ownerName:account.ownerName,businessName:account.businessName,username:account.username ?? account._id,profileImage:account.profileImage});
+    const account=required(await root.accounts.findOne({_id:accountId},{projection:{ownerName:1,businessName:1,username:1,phoneNumber:1,profileImage:1}}),'Owner unavailable.');
+    return res.json({ownerName:account.ownerName,businessName:account.businessName,username:account.username ?? account._id,phoneNumber:account.phoneNumber,profileImage:account.profileImage});
   }
   const owner=required(await root.owners.findOne({_id:'owner'}),'Owner unavailable.');
   const property=await root.settings.findOne({_id:'property'});
-  res.json({ownerName:owner.ownerName ?? '',businessName:property?.name ?? owner.businessName,username:legacyName(owner),profileImage:owner.profileImage});
+  res.json({ownerName:owner.ownerName ?? '',businessName:property?.name ?? owner.businessName,username:legacyName(owner),phoneNumber:owner.phoneNumber,profileImage:owner.profileImage});
 });
 app.put('/owner/profile',async (req,res)=>{
-  const data=z.object({ownerName:label,businessName:label,username:usernameField,profileImage:photo.optional()}).strict().parse(req.body);
+  const data=z.object({ownerName:label,businessName:label,username:usernameField,phoneNumber:phoneNumber.optional(),profileImage:photo.optional()}).strict().parse(req.body);
   const accountId=res.locals.account;
   await root.client.withSession(session=>session.withTransaction(async()=>{
     await reserveName(data.username,session,accountId,!accountId);
@@ -187,18 +187,24 @@ app.post('/owner/password',async (req,res)=>{
   res.json({ok:true});
 });
 app.get('/property',async (_req,res)=>{
-  res.json(await db.settings.findOne({_id:'property'},{projection:{_id:0}}));
+  const [settings,owner]=await Promise.all([
+    db.settings.findOne({_id:'property'},{projection:{_id:0}}),
+    res.locals.account ? root.accounts.findOne({_id:res.locals.account},{projection:{phoneNumber:1}}) :
+      root.owners.findOne({_id:'owner'},{projection:{phoneNumber:1}}),
+  ]);
+  res.json({...settings,contact:owner?.phoneNumber ?? settings?.contact ?? ''});
 });
 app.put('/property',async (req,res)=>{
-  const value = property.parse(req.body);
+  const {contact,...value} = property.parse(req.body);
+  const ownerFields={businessName:value.name,...(contact!==undefined && {phoneNumber:contact})};
   const floors = await db.rooms.distinct('floor',{deleted:{$ne:true}});
   if (floors.some(f=>Number(f)>value.floors)) throw new Problem(400,'A room already exists above that floor count.');
   await db.client.withSession(session=>session.withTransaction(async()=>{
     await db.settings.updateOne({_id:'property'},{$set:value},{session});
-    if(res.locals.account) await root.accounts.updateOne({_id:res.locals.account},{$set:{businessName:value.name}},{session});
-    else await root.owners.updateOne({_id:'owner'},{$set:{businessName:value.name}},{session});
+    if(res.locals.account) await root.accounts.updateOne({_id:res.locals.account},{$set:ownerFields},{session});
+    else await root.owners.updateOne({_id:'owner'},{$set:ownerFields},{session});
   }));
-  res.json(value);
+  res.json({...value,contact});
 });
 app.get('/rooms', async (_req,res) => {
   res.json(await db.rooms.find({deleted:{$ne:true}},{projection:{_id:0,deleted:0}}).sort({floor:1,room:1}).collation({locale:'en',numericOrdering:true}).toArray());
@@ -239,9 +245,11 @@ app.patch('/residents/:id/status', async (req,res) => {
   res.json({active});
 });
 app.get('/residents', async (req,res) => {
-  const {page:number,q,status} = pagination.extend({q:z.string().trim().max(100).default(''),status:z.enum(['active','moved']).default('active')}).parse(req.query);
+  const {page:number,q,status,floor,room} = pagination.extend({floor:label.optional(),room:label.optional(),q:z.string().trim().max(100).default(''),status:z.enum(['active','moved']).default('active')}).parse(req.query);
   const term = q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   const filter:Filter<Resident> = {moveOut:status === 'active' ? {$not:{$lte:today()}} : {$lte:today()}};
+  if (floor) filter.floor=floor;
+  if (room) filter.room=room;
   if (term) {
     const regex = new RegExp(term,'i');
     filter.$or = [{name:regex},{phone:regex},{floor:regex},{room:regex}];
@@ -250,7 +258,11 @@ app.get('/residents', async (req,res) => {
     const count = await db.residents.countDocuments(filter,{session});
     const items = await db.residents.find(filter,{session,projection:{photo:0,ledger:0,revision:0,aadhaarLast4:0,emergencyPhone:0}})
       .sort({name:1,_id:1}).skip((number - 1) * pageSize).limit(pageSize).toArray();
-    return {items,count,page:number,pages:Math.max(1,Math.ceil(count/pageSize))};
+    const options=number===1 ? {
+      floors:await db.residents.distinct('floor',{}, {session}),
+      rooms:await db.residents.distinct('room',floor ? {floor} : {}, {session}),
+    } : {};
+    return {...options,items,count,page:number,pages:Math.max(1,Math.ceil(count/pageSize))};
   }));
   res.json(result);
 });
@@ -494,31 +506,48 @@ app.get('/meal-headcount',async (req,res)=>{
 app.get('/meal-absence-report',async (req,res)=>{
   const day=date.parse(req.query.day);
   const rows=await db.absences.aggregate([
-    {$match:{day}},
+    {$match:{day,"meals.0":{$exists:true}}},
     {$lookup:{from:db.residents.collectionName,localField:'residentId',foreignField:'_id',
       pipeline:[{$project:{name:1,residentCode:1,floor:1,room:1}}],as:'profile'}},
     {$set:{person:{$ifNull:['$resident',{$first:'$profile'}]}}},
-    {$project:{_id:0,residentId:1,meals:1,name:'$person.name',code:'$person.residentCode',floor:'$person.floor',room:'$person.room'}},
+    {$project:{_id:0,residentId:1,meals:1,reasons:1,name:'$person.name',code:'$person.residentCode',floor:'$person.floor',room:'$person.room'}},
     {$sort:{name:1,residentId:1}},
   ]).toArray();
   res.json(rows);
 });
 app.get('/meal-absences',async (_req,res)=>{
   if (!res.locals.residentId) throw new Problem(403,'Sign in as a resident.');
-  res.json(await db.absences.find({residentId:res.locals.residentId},{projection:{_id:0,day:1,meals:1}}).sort({day:-1}).toArray());
+  res.json(await db.absences.find({residentId:res.locals.residentId,"meals.0":{$exists:true}},{projection:{_id:0,day:1,meals:1}}).sort({day:-1}).toArray());
 });
 app.post('/meal-absences', async (req,res) => {
   const residentId = res.locals.residentId as string|undefined;
   if (!residentId) throw new Problem(403,'Sign in as a resident.');
-  const request = z.object({day:date,meals:z.array(mealKey).min(1).max(3)}).strict().parse(req.body);
-  const first = today();
-  const last = new Date(Date.parse(first+'T00:00:00Z')+2*86400000).toISOString().slice(0,10);
-  if (request.day < first || request.day > last) throw new Problem(400,'Choose today or one of the next two days.');
+  const request = z.object({day:date,meals:z.array(mealKey).max(3),attending:z.array(mealKey).max(3).optional(),reason:z.string().trim().max(300).optional()}).strict().parse(req.body);
+  const settings=required(await db.settings.findOne({_id:'property'}),'Property settings unavailable.');
+  const now=Date.now();
+  const calendarDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format(now);
+  const dinnerEnd=Date.parse(calendarDay+'T'+settings.times.dinner.end+':00+05:30');
+  const midnight=Date.parse(calendarDay+'T00:00:00Z');
+  const firstDay=midnight+(now>=dinnerEnd ? 86400000 : 0);
+  const first=new Date(firstDay).toISOString().slice(0,10);
+  const last=new Date(firstDay+2*86400000).toISOString().slice(0,10);
+  if (request.day<first || request.day>last) throw new Problem(400,'Choose one of the three available meal dates.');
   const person = required(await db.residents.findOne({_id:residentId},{projection:{moveIn:1,moveOut:1,name:1,residentCode:1,floor:1,room:1}}),'Resident unavailable.');
   if (person.moveIn > request.day || (person.moveOut && person.moveOut <= request.day)) throw new Problem(400,'Choose a day during the resident’s stay.');
-  await db.absences.updateOne({_id:residentId+'/'+request.day},{
-    $setOnInsert:{residentId,day:request.day,resident:{name:person.name,residentCode:person.residentCode,floor:person.floor,room:person.room}},$addToSet:{meals:{$each:request.meals}},
-  },{upsert:true});
+  const attending=request.attending ?? [];
+  const changed=[...request.meals,...attending];
+  if (!changed.length || new Set(changed).size!==changed.length) throw new Problem(400,'Choose a change for each meal once.');
+  for (const meal of changed) {
+    const start=Date.parse(request.day+'T'+settings.times[meal].start+':00+05:30');
+    if (!(start-now>=4*60*60*1000)) throw new Problem(409,'The four-hour deadline has passed. Review the remaining meals.');
+  }
+  // Apply only touched meals so independent edits from other devices survive.
+  await db.absences.updateOne({_id:residentId+'/'+request.day},[{$set:{
+    residentId:{$literal:residentId},day:request.day,
+    resident:{$literal:{name:person.name,residentCode:person.residentCode,floor:person.floor,room:person.room}},
+    ...Object.fromEntries(changed.map(meal=>['reasons.'+meal,request.reason ? {$literal:request.reason} : '$$REMOVE'])),
+    meals:{$setDifference:[{$setUnion:[{$ifNull:['$meals',[]]},request.meals]},attending]},
+  }}],{upsert:true});
   res.json({ok:true});
 });
 app.get('/foods',async (_req,res)=>{

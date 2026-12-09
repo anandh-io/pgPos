@@ -16,3 +16,12 @@ export function mealWindow(times:PropertySettings['times'],now = new Date()) {
   });
   return {day,tomorrow,slots};
 }
+
+export function skipWindow(day:string, period:{start:string;end:string}, now:number) {
+  const start=Date.parse(day+'T'+period.start+':00+05:30');
+  const end=Date.parse(day+'T'+period.end+':00+05:30');
+  const cutoff=start-4*3600000;
+  const status=now<=cutoff ? 'Open' : now<start ? 'Requests closed' : now<end ? 'In progress' : 'Completed';
+  const deadline=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',hour:'numeric',minute:'2-digit'}).format(cutoff);
+  return {status,deadline} as const;
+}

@@ -1,29 +1,13 @@
 import {useCallback,useRef,useState} from 'react';
-import {FlatList,Pressable,ScrollView,Text,View} from 'react-native';
+import {FlatList,Text,View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {router,useFocusEffect} from 'expo-router';
 import {useResource,useSession,errorMessage} from '../../src/api';
 import type {Report,PropertySettings} from '../../src/types';
 import {RentBalance} from '../../src/RentBalance';
-import {Button,Empty,MonthPicker,Row,Screen,Status,c,monthLabel,monthNow,rupees,styles} from '../../src/ui';
+import {Button,Empty,MonthPicker,Row,Screen,Status,c,monthLabel,monthNow,rupees,layout,styles} from '../../src/ui';
 
-function FilterRow({label,values,selected,onSelect}:{label:string;values:string[];selected:string;onSelect:(value:string)=>void}) {
-  return <View style={styles.row}>
-    <Text style={[styles.label,{width:40}]}>{label}</Text>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityLabel={label+' options'}
-      style={{flex:1,minWidth:0}} contentContainerStyle={{alignItems:'center',gap:2}}>
-      {['',...values].map(value=>{
-        const active = selected===value;
-        return <Pressable key={value} accessibilityRole="button" accessibilityLabel={value ? label+' '+value : 'All '+label.toLowerCase()+'s'}
-          accessibilityState={{selected:active}} onPress={()=>onSelect(value)}
-          style={({pressed})=>({minHeight:44,minWidth:44,paddingHorizontal:8,alignItems:'center',justifyContent:'center',
-            borderBottomWidth:2,borderBottomColor:active ? '#226049' : 'transparent',backgroundColor:pressed ? c.pale : 'transparent'})}>
-          <Text style={[styles.label,{color:active ? '#19523d' : c.muted,fontVariant:['tabular-nums']}]}>{value || 'All'}</Text>
-        </Pressable>;
-      })}
-    </ScrollView>
-  </View>;
-}
+import {FloorRoomFilters} from '../../src/FloorRoomFilters';
 
 export default function Rent() {
   const [month,setMonth] = useState(monthNow);
@@ -58,7 +42,6 @@ export default function Rent() {
     list.current?.scrollToOffset({offset:0,animated:false});void load();
     return ()=>{cursor.current={page:1,loading:false,more:false};};
   },[load]));
-  const [showFilters,setShowFilters] = useState(false);
   const filters = report ?? {floors:[],rooms:[]};
   const property = useResource<PropertySettings>('/property');
   const configured = Array.from({length:property.data?.floors ?? 0},(_,i)=>String(i+1));
@@ -66,17 +49,12 @@ export default function Rent() {
   function selectFloor(value:string){setFloor(value);setRoom('');}
   return <Screen back title="Rent" scrollable={false}>
     <FlatList ref={list} data={report?.items ?? []} keyExtractor={row=>row.person._id}
-      style={{flex:1,width:'100%',maxWidth:500,alignSelf:'center'}}
-      contentContainerStyle={{paddingHorizontal:24,paddingBottom:112+insets.bottom}}
+      style={[styles.frame,styles.fill]}
+      contentContainerStyle={[styles.gutters,{paddingBottom:layout.tabClearance+insets.bottom}]}
       onEndReachedThreshold={0.4} onEndReached={()=>{if(!error)void load();}}
       ListHeaderComponent={<View style={{gap:14,paddingBottom:14}}>
     <MonthPicker value={month} onChange={value=>{setMonth(value);setFloor('');setRoom('');}}/>
-    <Button title={showFilters ? 'Hide floor and room filters' : 'Filter by floor and room'} icon="options-outline" kind="secondary" onPress={()=>setShowFilters(v=>!v)}/>
-    {showFilters && <View style={[styles.card,{padding:12,gap:8}]}>
-      <FilterRow label="Floor" values={floors} selected={floor} onSelect={selectFloor}/>
-      <View style={styles.divider}/>
-      <FilterRow key={month+'-'+floor} label="Room" values={filters.rooms} selected={room} onSelect={setRoom}/>
-    </View>}
+    <FloorRoomFilters floor={floor} room={room} floors={floors} rooms={filters.rooms} onFloor={selectFloor} onRoom={setRoom}/>
     {!report && busy && <Status busy kind="summary"/>}
     {report && <>
       <View style={[styles.card,{backgroundColor:c.pale}]}>

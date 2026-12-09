@@ -1,47 +1,78 @@
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
 import {Text,View} from 'react-native';
 import {useResource,useSession} from '../src/api';
-import {mealKeys} from '../src/types';
-import {ActionDialog,Button,Chip,SaveState,Screen,Status,dateLabel,styles,today,useSave} from '../src/ui';
+import {NextMealCard,type MealAbsenceRecord} from '../src/NextMealCard';
+import {mealKeys,type DayMenu,type PropertySettings} from '../src/types';
+import {mealWindow,skipWindow} from '../src/mealWindow';
+import {ActionDialog,Button,Chip,Field,Screen,Status,dateLabel,styles,today,useSave} from '../src/ui';
+
+type Meal=typeof mealKeys[number];
+const names={breakfast:'Tiffin',lunch:'Lunch',dinner:'Dinner'};
+
+const phaseColors={
+  Open:'#f0f8f1',
+  'Requests closed':'#d3ecd9',
+  'In progress':'#fff1c4',
+  Completed:'#eeefee',
+};
 
 export default function MealAbsence() {
-  const first = today();
-  const days = [0,1,2].map(offset=>new Date(Date.parse(first+'T00:00:00Z')+offset*86400000).toISOString().slice(0,10));
-  const [day,setDay] = useState(first);
-
-
-
-  const [receipt,setReceipt]=useState('');
-  const [meals,setMeals] = useState<string[]>([]);
-  const history = useResource<{day:string;meals:string[]}[]>('/meal-absences');
+  const [now,setNow]=useState(Date.now);
+  useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),1000);return ()=>clearInterval(timer);},[]);
+  const [selected,setSelected]=useState('');
+  const [choice,setChoice]=useState<{day:string;meal:Meal;skip:boolean}>();
+  const [reason,setReason]=useState('');
+  const history=useResource<MealAbsenceRecord[]>('/meal-absences');
+  const settings=useResource<PropertySettings>('/property');
+  const {call}=useSession();
+  const save=useSave();
+  const times=settings.data?.times;
+  const schedule=times && mealWindow(times,new Date(now));
+  const next=schedule?.slots[0];
+  const days=next ? [0,1,2].map(offset=>new Date(Date.parse(next.day+'T00:00:00Z')+offset*86400000).toISOString().slice(0,10)) : [];
+  const day=days.includes(selected) ? selected : days[0];
   const submitted=history.data?.find(row=>row.day===day)?.meals ?? [];
-  const available=mealKeys.filter(meal=>!submitted.includes(meal));
-  const pending=available.filter(meal=>meals.includes(meal));
-  const names={breakfast:'Tiffin',lunch:'Lunch',dinner:'Dinner'};
-  const {call} = useSession();
-  const save = useSave();
-  return <Screen title="Meal absence request" back>
-    <View style={styles.card}>
-      <Text style={styles.h2}>Which day?</Text>
-      <View style={styles.wrap}>{days.map(d=><Chip key={d} label={dateLabel(d)} selected={day===d} onPress={()=>{if(!save.saving){setDay(d);setMeals([]);}}}/>)}</View>
-      <Text style={styles.h2}>Meals to skip</Text>
-      <Status kind="inline" {...history}/>
-      {history.data && <>
-        {submitted.length>0 && <Text style={styles.label}>Submitted · {mealKeys.filter(m=>submitted.includes(m)).map(m=>names[m]).join(', ')}</Text>}
-        {available.length>0 ? <View style={styles.wrap}>{available.map(meal=><Chip key={meal} label={names[meal]} selected={pending.includes(meal)}
-          onPress={()=>{if(!save.saving)setMeals(current=>current.includes(meal) ? current.filter(m=>m!==meal) : [...current,meal]);}}/>)}
-          {available.length>1 && <Chip label={submitted.length ? 'All remaining' : 'All meals'} selected={pending.length===available.length}
-            onPress={()=>{if(!save.saving)setMeals(pending.length===available.length ? [] : available);}}/>}
-        </View> : <Text style={styles.muted}>All three meals have been submitted for this day.</Text>}
-      </>}
-    </View>
-    <SaveState {...save}/>
-    <Button confirm={dateLabel(day)+' · '+pending.map(m=>names[m]).join(', ')+'. Submitted meals cannot be removed.'} title={save.saving ? 'Submitting…' : 'Submit request'} disabled={save.saving || history.busy || !history.data || !pending.length || !days.includes(day)}
-      onPress={()=>void save.run(async()=>{await call('/meal-absences','POST',{day,meals:pending});setReceipt(dateLabel(day)+' · '+pending.map(m=>names[m]).join(', '));setMeals([]);history.reload();},'' )}/>
-    {!!receipt && <ActionDialog title="Meal skip submitted" message={receipt} action="Done" onDone={()=>setReceipt('')}/>}
-    <View style={styles.card}><Text style={styles.h2}>My requests</Text>
-      {history.data?.length===0 && <Text style={styles.muted}>You haven’t submitted any requests yet.</Text>}
-      {history.data?.map(row=><Text key={row.day} style={styles.text}>{dateLabel(row.day)} · {mealKeys.filter(m=>row.meals.includes(m)).map(m=>({breakfast:'Tiffin',lunch:'Lunch',dinner:'Dinner'})[m]).join(', ')}</Text>)}
-    </View>
+  const menu=useResource<DayMenu>('/menu/'+(day ?? today()));
+  const editable=choice && times && days.includes(choice.day) && skipWindow(choice.day,times[choice.meal],now).status==='Open';
+  const close=()=>{if(!save.saving)setChoice(undefined);};
+  return <Screen title="Skip my meal" back>
+    <Text style={styles.text}>You can change your meal choice until four hours before service.</Text>
+    {next && times && history.data && <NextMealCard slot={next} times={times} absences={history.data}/>}
+    <View style={styles.wrap}>{days.map(d=><Chip key={d} label={d===schedule?.day ? 'Today' : d===schedule?.tomorrow ? 'Tomorrow' : dateLabel(d)} selected={day===d} onPress={()=>{if(!save.saving){setSelected(d);}}}/>)}</View>
+    {day && <Text style={styles.h2}>{dateLabel(day)}</Text>}
+    <Status kind="inline" {...history}/><Status kind="inline" {...settings}/><Status kind="inline" {...menu}/>
+    {times && history.data && mealKeys.map(m=>{
+      const {status,deadline}=skipWindow(day,times[m],now);
+      const open=status==='Open';
+      const skipped=submitted.includes(m);
+      const attendance=status==='Completed' ? (skipped ? 'Skipped' : 'Attended') : (skipped ? 'Skipping' : 'Attending');
+      const phase=open ? 'Edit until '+deadline : status==='In progress' ? 'Serving now' : status==='Requests closed' ? 'Starting soon · Requests closed' : 'Completed';
+      return <View key={m} style={[styles.card,{gap:12,backgroundColor:phaseColors[status]}]}>
+        <View style={styles.wrapSpread}><Text style={styles.h2}>{names[m]}</Text><Text style={[styles.label,styles.attendanceBadge,skipped && styles.skippedBadge]}>{attendance}</Text></View>
+        {menu.data && <View style={styles.fieldGroup}>
+          <Text style={styles.muted}>Items served</Text>
+          <Text style={styles.value}>{menu.data.meals[m] || 'Menu not available'}</Text>
+        </View>}
+        <View style={styles.detailRow}>
+          <Text style={styles.muted}>Serving time</Text>
+          <Text style={styles.value}>{times[m].start} – {times[m].end}</Text>
+          <Text style={styles.text}>{phase}</Text>
+        </View>
+        {open && <Button title={skipped ? 'Attend meal' : 'Skip meal'} kind={skipped ? 'activate' : 'danger'} icon={skipped ? 'checkmark-circle-outline' : 'remove-circle-outline'} disabled={history.busy || save.saving}
+          onPress={()=>{setReason('');setChoice({day,meal:m,skip:!skipped});}}/>}
+      </View>;
+    })}
+    {choice && <ActionDialog title={choice.skip ? 'Skip this meal?' : 'Attend this meal?'}
+      message={names[choice.meal]+' · '+dateLabel(choice.day)}
+      action={save.saving ? 'Saving…' : choice.skip ? 'Confirm skip' : 'Confirm attendance'}
+      disabled={!editable || save.saving} onCancel={close} onDone={()=>void save.run(async()=>{
+        if(!editable)return;
+        await call('/meal-absences','POST',{day:choice.day,meals:choice.skip ? [choice.meal] : [],attending:choice.skip ? [] : [choice.meal],...(choice.skip && {reason:reason.trim()})});
+        history.reload();setChoice(undefined);
+      },'')}>
+      {choice.skip && <Field label="Reason (optional)" value={reason} onChangeText={setReason} editable={!save.saving} multiline maxLength={300}/>}
+      {!editable && <Text style={styles.muted}>The deadline for this meal has passed.</Text>}
+      {!!save.error && <Text accessibilityRole="alert" style={styles.text}>{save.error}</Text>}
+    </ActionDialog>}
   </Screen>;
 }

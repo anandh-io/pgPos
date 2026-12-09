@@ -11,13 +11,13 @@ function Rooms({floors}:{floors:number}) {
   const [editor,setEditor]=useState<{room?:Room}|null>(null);
   const [notice,setNotice]=useState('');
   return <><View style={styles.card}>
-    <View style={styles.spread}><Text style={styles.h2}>Room directory</Text>
+    <View style={styles.wrapSpread}><Text style={styles.h2}>Room directory</Text>
       <Button title="Add room" icon="add" onPress={()=>{setNotice('');setEditor({});}}/></View>
     <SaveState error="" saved={notice}/>
     <Status kind="rent" count={3} {...catalog}/>
-    <View style={styles.row}>{['Floor','Room','Rent','AC'].map(label=><Text key={label} style={[styles.label,{flex:1}]}>{label}</Text>)}<View style={{width:18}}/></View>
+    <View style={styles.row}>{['Floor','Room','Rent','AC'].map((label,i)=><Text key={label} style={[styles.label,{flex:i===2 ? 1.7 : 1}]}>{label}</Text>)}<View style={{width:18}}/></View>
     {catalog.data?.map(r=><Pressable key={JSON.stringify([r.floor,r.room])} accessibilityRole="button" accessibilityLabel={'Edit room '+r.room+' on floor '+r.floor}
-      style={[styles.row,{minHeight:42,borderBottomWidth:1,borderBottomColor:'#eee'}]} onPress={()=>{setNotice('');setEditor({room:r});}}>{[r.floor,r.room,rupees(r.defaultRent),r.ac===undefined ? '—' : r.ac ? 'Yes' : 'No'].map((value,i)=><Text key={i} style={[styles.text,{flex:1}]}>{value}</Text>)}<Ionicons name="create-outline" size={18} color="#315549"/></Pressable>)}
+      style={[styles.row,{minHeight:48,paddingVertical:8,borderBottomWidth:1,borderBottomColor:'#eee'}]} onPress={()=>{setNotice('');setEditor({room:r});}}>{[r.floor,r.room,rupees(r.defaultRent),r.ac===undefined ? '—' : r.ac ? 'Yes' : 'No'].map((value,i)=><Text key={i} style={[styles.text,{flex:i===2 ? 1.7 : 1}]}>{value}</Text>)}<Ionicons name="create-outline" size={18} color="#315549"/></Pressable>)}
     </View>
     {editor && <RoomEditor initial={editor.room} floors={floors} onClose={()=>setEditor(null)} onSaved={message=>{
       setEditor(null);catalog.reload();setNotice(message);
@@ -54,8 +54,8 @@ function RoomEditor({initial,floors,onClose,onSaved}:{initial?:Room;floors:numbe
             <IconButton icon="close" label="Close room form" disabled={save.saving} onPress={onClose}/>
           </View>
     <View style={styles.row}>
-      <View style={{flex:1}}><Field editable={!editing && !prompt && !save.saving} label={'Floor (1–'+floors+')'} keyboardType="number-pad" value={floor} onChangeText={setFloor}/></View>
-      <View style={{flex:1}}><Field editable={!editing && !prompt && !save.saving} label="Room number" value={room} onChangeText={setRoom}/></View>
+      <View style={styles.fill}><Field editable={!editing && !prompt && !save.saving} label={'Floor (1–'+floors+')'} keyboardType="number-pad" value={floor} onChangeText={setFloor}/></View>
+      <View style={styles.fill}><Field editable={!editing && !prompt && !save.saving} label="Room number" value={room} onChangeText={setRoom}/></View>
     </View>
     <Field editable={!prompt && !save.saving} label="Monthly rent (₹)" keyboardType="decimal-pad" value={rate} onChangeText={setRate}/>
     <View style={styles.wrap}><Chip label="Non-AC" selected={!ac} onPress={()=>{if(!prompt && !save.saving)setAc(false);}}/><Chip label="AC" selected={ac} onPress={()=>{if(!prompt && !save.saving)setAc(true);}}/></View>

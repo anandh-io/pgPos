@@ -3,13 +3,22 @@ import {FlatList,Pressable,Text,View} from 'react-native';
 import {router,useFocusEffect} from 'expo-router';
 import {Ionicons} from '@expo/vector-icons';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {errorMessage,useSession} from '../../src/api';
+import {errorMessage,useResource,useSession} from '../../src/api';
 import {ResidentPhoto} from '../../src/ResidentPhoto';
-import type {Paged,Person} from '../../src/types';
-import {Button,Empty,Field,Screen,Status,c,dateLabel,styles} from '../../src/ui';
+import type {Paged,Person,PropertySettings} from '../../src/types';
+import {Button,Empty,Field,Screen,Status,c,dateLabel,layout,styles} from '../../src/ui';
+
+import {FloorRoomFilters} from '../../src/FloorRoomFilters';
 
 export default function People() {
   const [status,setStatus] = useState('active');
+  const [floor,setFloor]=useState('');
+  const [room,setRoom]=useState('');
+  const [options,setOptions]=useState<{floors:string[];rooms:string[]}>({floors:[],rooms:[]});
+  const property=useResource<PropertySettings>('/property');
+  const configured=Array.from({length:property.data?.floors ?? 0},(_,i)=>String(i+1));
+  const numeric=(a:string,b:string)=>a.localeCompare(b,'en',{numeric:true});
+  const floors=[...new Set([...configured,...options.floors])].sort(numeric);
   const [query,setQuery] = useState('');
   const [people,setPeople] = useState<Person[]>([]);
   const [count,setCount] = useState(0);
@@ -25,8 +34,10 @@ export default function People() {
     if (state.loading || !state.more) return;
     state.loading=true;setBusy(true);setError('');
     try {
-      const data = await call<Paged<Person>>('/residents?status='+status+'&page='+state.page+'&q='+encodeURIComponent(term));
+      const params=new URLSearchParams({status,page:String(state.page),q:term,...(floor ? {floor} : {}),...(room ? {room} : {})});
+      const data=await call<Paged<Person> & {floors?:string[];rooms?:string[]}>('/residents?'+params);
       if (cursor.current!==state) return;
+      if(data.floors && data.rooms)setOptions({floors:data.floors,rooms:data.rooms});
       setPeople(previous=>{
         const byId = new Map(previous.map(person=>[person._id,person]));
         for(const person of data.items) byId.set(person._id,person);
@@ -35,7 +46,7 @@ export default function People() {
       setCount(data.count);state.page++;state.more=data.page<data.pages;
     } catch(e) {if(cursor.current===state)setError(errorMessage(e));}
     finally {if(cursor.current===state){state.loading=false;setBusy(false);}}
-  },[call,status,term]);
+  },[call,status,term,floor,room]);
   useFocusEffect(useCallback(()=>{
     cursor.current={page:1,loading:false,more:true};
     setPeople([]);setCount(0);list.current?.scrollToOffset({offset:0,animated:false});void load();
@@ -43,12 +54,12 @@ export default function People() {
   },[load]));
   return <Screen back title="People" scrollable={false}>
     <FlatList ref={list} data={people} keyExtractor={person=>person._id} keyboardShouldPersistTaps="handled"
-      style={{width:'100%',maxWidth:500,alignSelf:'center',flex:1}}
-      contentContainerStyle={{paddingHorizontal:24,paddingBottom:112+insets.bottom}}
+      style={[styles.frame,styles.fill]}
+      contentContainerStyle={[styles.gutters,{paddingBottom:layout.tabClearance+insets.bottom}]}
       onEndReached={()=>{if(!error)void load();}} onEndReachedThreshold={0.45}
       ListHeaderComponent={<View style={{gap:14,paddingBottom:12}}>
         <Field label="Search residents" placeholder="Name, phone, floor or room" value={query} onChangeText={setQuery}/>
-        <View style={[styles.spread,{flexWrap:'wrap'}]}>
+        <View style={styles.wrapSpread}>
           <View accessibilityRole="radiogroup" accessibilityLabel="Resident status" style={{flexDirection:'row',padding:3,borderRadius:24,backgroundColor:c.pale}}>
             {['active','moved'].map(key=>{
               const selected = status===key;
@@ -60,6 +71,8 @@ export default function People() {
           </View>
           <Button title="Add" icon="person-add-outline" onPress={()=>router.push('/profile')}/>
         </View>
+        <FloorRoomFilters floor={floor} room={room} floors={floors} rooms={[...options.rooms].sort(numeric)}
+          onFloor={value=>{if(value!==floor){setFloor(value);setRoom('');setOptions(current=>({...current,rooms:[]}));}}} onRoom={setRoom}/>
         {(!busy || people.length>0) && <Text style={styles.muted}>{count} {count===1 ? 'resident' : 'residents'}</Text>}
       </View>}
       ItemSeparatorComponent={()=><View style={{height:9}}/>}
@@ -81,6 +94,6 @@ export default function People() {
         <Ionicons name="chevron-forward" size={18} color={c.muted}/>
       </Pressable>}
       ListFooterComponent={<Status kind="person" count={3} busy={busy} error={error} reload={load}/>}
-      ListEmptyComponent={!busy && !error ? <Empty text={term ? 'No residents match your search.' : 'No residents in this group.'}/> : null}/>
+      ListEmptyComponent={!busy && !error ? <Empty text={term || floor || room ? 'No residents match these filters.' : 'No residents in this group.'}/> : null}/>
   </Screen>;
 }

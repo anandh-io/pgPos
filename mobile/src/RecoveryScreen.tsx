@@ -27,7 +27,7 @@ export function RecoveryScreen({missing=false,action,onAction}:Props) {
 }
 const design = StyleSheet.create({
   page:{flex:1,backgroundColor:c.paper},
-  content:{flexGrow:1,width:'100%',maxWidth:500,alignSelf:'center',paddingHorizontal:22},
+  content:{...styles.frame,...styles.gutters,flexGrow:1},
   center:{flexGrow:1,justifyContent:'center',paddingVertical:28},
   card:{padding:0,gap:0,overflow:'hidden'},
   banner:{backgroundColor:'#edf3ee',padding:24,flexDirection:'row',alignItems:'center',justifyContent:'space-between'},

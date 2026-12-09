@@ -1,7 +1,6 @@
 import {useRef,useState} from 'react';
-import {Image,Modal,Pressable,ScrollView,StyleSheet,Text,View} from 'react-native';
+import {Image,Modal,Text,View} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {router,useLocalSearchParams} from 'expo-router';
 import {randomUUID} from '../src/uuid';
 import * as ImagePicker from 'expo-image-picker';
@@ -13,52 +12,10 @@ import {useResource,useSession} from '../src/api';
 import type {Person,PropertySettings} from '../src/types';
 import {Button,DateField,Field,SaveState,Screen,Status,c,styles,toPaise,today,useSave} from '../src/ui';
 
+import {Select} from '../src/Select';
+
 const manualInput = {autoComplete:'off',importantForAutofill:'no',textContentType:'none',autoCorrect:false} as const;
 type Room = {floor:string;room:string;defaultRent:number};
-function Select({label,value,options,onSelect,required=false}:{required?:boolean;label:string;value:string;options:string[];onSelect:(value:string)=>void}) {
-  const [open,setOpen] = useState(false);
-  const insets = useSafeAreaInsets();
-  const close = ()=>setOpen(false);
-  const display = (option:string)=>label==='Floor' ? 'Floor '+option : label==='Room number' ? 'Room '+option : option;
-  return <View style={{gap:6}}>
-    <Text style={styles.label}>{label}{required ? ' *' : ''}</Text>
-    <Pressable accessibilityRole="button" accessibilityLabel={label+', '+(value || 'Select')}
-      accessibilityState={{expanded:open,disabled:!options.length}} disabled={!options.length}
-      style={[styles.input,styles.spread,!options.length && {backgroundColor:c.pale}]} onPress={()=>setOpen(true)}>
-      <Text style={[styles.text,!value && {color:c.muted}]}>{value ? display(value) : 'Select '+label.toLowerCase()}</Text>
-      <Ionicons name="chevron-down" size={17} color={c.muted}/>
-    </Pressable>
-    <Modal visible={open} transparent animationType="fade" onRequestClose={close}>
-      <View style={picker.overlay}>
-        <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={close}/>
-        <View accessibilityViewIsModal style={[picker.sheet,{paddingBottom:Math.max(16,insets.bottom)}]}>
-          <View style={[styles.spread,picker.header]}>
-            <Text style={styles.h2}>Select {label.toLowerCase()}</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close options" onPress={close} style={picker.close}>
-              <Ionicons name="close" size={20} color={c.ink}/>
-            </Pressable>
-          </View>
-          <ScrollView keyboardShouldPersistTaps="handled" bounces={false}>
-            {options.map(option=><Pressable key={option} accessibilityRole="button" accessibilityState={{selected:value===option}}
-              onPress={()=>{onSelect(option);close();}}
-              style={({pressed})=>[styles.spread,picker.option,(pressed || value===option) && picker.highlight]}>
-              <Text style={styles.text}>{display(option)}</Text>
-              {value===option && <Ionicons name="checkmark" size={20} color="#205344"/>}
-            </Pressable>)}
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
-  </View>;
-}
-const picker = StyleSheet.create({
-  overlay:{flex:1,justifyContent:'flex-end',alignItems:'center',backgroundColor:'rgba(20,31,27,0.32)'},
-  sheet:{width:'100%',maxWidth:480,maxHeight:'70%',backgroundColor:'#fff',borderTopLeftRadius:24,borderTopRightRadius:24,paddingHorizontal:16},
-  header:{paddingVertical:10,paddingLeft:12,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:c.line,marginBottom:6},
-  close:{width:44,height:44,alignItems:'center',justifyContent:'center'},
-  option:{minHeight:50,paddingHorizontal:12,borderRadius:8},
-  highlight:{backgroundColor:'#edf4f0'},
-});
 function ProfileForm({person,advance=0}:{person?:Person;advance?:number}) {
   const {call} = useSession();
   const [form,setForm] = useState({

@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import type {Resident} from './domain.js';
 import {randomUUID} from 'node:crypto';
 import {connect} from './db.js';
+import {placeholderPhone} from './property.js';
 import {passwordHash} from './auth.js';
 import {monthNow, today} from './domain.js';
 
@@ -24,7 +25,7 @@ const db = await connect();
 try {
   if (action === 'owner') {
     const credentials = demoOwner ? {username:'demo',password:'demo'} : {password:process.env.OWNER_USERNAME!.trim() + '|' + passwordHash(process.env.OWNER_PASSWORD!)};
-    const result = await db.owners.updateOne({_id:'owner'},{$setOnInsert:credentials},{upsert:true});
+    const result = await db.owners.updateOne({_id:'owner'},{$setOnInsert:{...credentials,phoneNumber:placeholderPhone}},{upsert:true});
     console.log(result.upsertedCount ? 'Owner created.' : 'Owner already exists.');
   } else if (action === 'seed') {
     const demoPhoto = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XWioAAAAASUVORK5CYII=';

@@ -4,11 +4,19 @@ import {Ionicons} from '@expo/vector-icons';
 import {router,useFocusEffect} from 'expo-router';
 import {useResource,useSession} from '../../src/api';
 import {mealKeys,type PropertySettings,type DayMenu} from '../../src/types';
-import {Button,Screen,Status,c,styles} from '../../src/ui';
+import {Button,IconButton,Screen,Status,c,dateLabel,styles} from '../../src/ui';
 
+import {NextMealCard,type MealAbsenceRecord} from '../../src/NextMealCard';
 import {mealWindow} from '../../src/mealWindow';
 
-function KitchenCount({slot}:{slot:ReturnType<typeof mealWindow>['slots'][number]}) {
+type CountMeal = Pick<ReturnType<typeof mealWindow>['slots'][number],'day'|'meal'>;
+type CountNavigation = {slot:CountMeal;shift:(direction:number)=>void};
+function ResidentNextMeal({slot,times}:{slot:ReturnType<typeof mealWindow>['slots'][number];times:PropertySettings['times']}) {
+  const absences=useResource<MealAbsenceRecord[]>('/meal-absences');
+  return absences.data ? <NextMealCard slot={slot} times={times} absences={absences.data}/> : <Status kind="summary" {...absences}/>;
+}
+
+function KitchenCount({slot,shift}:CountNavigation) {
   const report = useResource<{residents:number;skipping:number;expected:number}>('/meal-headcount?day='+slot.day+'&meal='+slot.meal);
   const {reload} = report;
   useFocusEffect(useCallback(()=>{
@@ -24,21 +32,36 @@ function KitchenCount({slot}:{slot:ReturnType<typeof mealWindow>['slots'][number
     return ()=>{clearTimeout(timer);sub.remove();};
   },[reload]));
   const meal = {breakfast:'Tiffin',lunch:'Lunch',dinner:'Dinner'}[slot.meal];
-  return <View style={[styles.card,{backgroundColor:'#fff',padding:18,gap:10}]}>
-    <View style={[styles.spread,{flexWrap:'wrap',rowGap:2}]}>
+  return <View style={styles.headcountSection}>
+    <View style={styles.wrapSpread}>
       <Text style={styles.h2}>Kitchen headcount</Text>
-      <Text style={styles.muted}>{!slot.isToday ? 'Tomorrow' : 'Today'} · {meal}</Text>
-    </View>
-    <Status kind="inline" busy={report.busy && !report.data} error={report.error} reload={reload}/>
-    {report.data && <>
-      <View style={[styles.row,{alignItems:'baseline',gap:8}]}>
-        <Text style={[styles.navigationTitle,{fontVariant:['tabular-nums']}]}>{report.data.expected}</Text>
-        <Text style={styles.text}>expected</Text>
+      <View style={styles.headcountControls}>
+        <IconButton icon="chevron-back" label="Previous meal" onPress={()=>shift(-1)}/>
+        <IconButton icon="chevron-forward" label="Next meal" onPress={()=>shift(1)}/>
       </View>
-      <Text style={styles.muted}>{report.data.residents} residents · {report.data.skipping} skipping this meal</Text>
-    </>}
-    <Button title="View meal skip requests" kind="secondary" icon="people-outline"
-      onPress={()=>router.push({pathname:'/meal-skips',params:{day:slot.day,meal:slot.meal}})}/>
+    </View>
+    <View style={[styles.card,styles.headcountCard]}>
+      <View style={styles.headcountBody}>
+        <Status kind="inline" busy={report.busy && !report.data} error={report.error} reload={reload}/>
+        {report.data && <View style={styles.headcountMetric}>
+          <Text style={styles.headcountNumber}>{report.data.expected}</Text>
+          <Text style={styles.muted}>Expected</Text>
+        </View>}
+        <View style={styles.headcountMeal}>
+          <Text style={styles.h2}>{meal}</Text>
+          <Text style={styles.muted}>{dateLabel(slot.day)}</Text>
+        </View>
+      </View>
+      <Pressable accessibilityRole="button" accessibilityLabel={'View meal skip requests for '+meal+' on '+dateLabel(slot.day)}
+        style={({pressed})=>[styles.headcountFooter,pressed && {backgroundColor:c.pale}]}
+        onPress={()=>router.push({pathname:'/meal-skips',params:{day:slot.day,meal:slot.meal}})}>
+        <View style={styles.headcountFooterText}>
+          <Text style={styles.emphasis}>Meal skip requests</Text>
+          {report.data && <Text style={styles.muted}>{report.data.skipping} skipping · {report.data.residents} {report.data.residents===1 ? 'resident' : 'residents'}</Text>}
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={c.muted}/>
+      </Pressable>
+    </View>
   </View>;
 }
 
@@ -57,10 +80,22 @@ function ConfiguredHome({property}:{property:PropertySettings}) {
     return ()=>{clearInterval(timer);subscription.remove();};
   },[]));
   const window = mealWindow(property.times,now);
-  return <MealDeck key={window.day+window.slots[0].day+window.slots[0].meal} window={window} property={property}/>;
+  const [selected,setSelected]=useState<CountMeal|null>(null);
+  const current=window.slots[0];
+  function shift(direction:number) {
+    setSelected(previous=>{
+      const from=previous ?? current;
+      const index=mealKeys.indexOf(from.meal)+direction;
+      const day=new Date(from.day+'T00:00:00Z');
+      day.setUTCDate(day.getUTCDate()+Math.floor(index/mealKeys.length));
+      const next={day:day.toISOString().slice(0,10),meal:mealKeys[(index+mealKeys.length)%mealKeys.length]};
+      return next.day===current.day && next.meal===current.meal ? null : next;
+    });
+  }
+  return <MealDeck key={window.day+window.slots[0].day+window.slots[0].meal} window={window} property={property} count={{slot:selected ?? current,shift}}/>;
 }
 
-function MealDeck({window,property}:{window:ReturnType<typeof mealWindow>;property:PropertySettings}) {
+function MealDeck({window,property,count}:{count:CountNavigation;window:ReturnType<typeof mealWindow>;property:PropertySettings}) {
   const {width,height} = useWindowDimensions();
   const photoHeight = Math.round(Math.min(width - 48, height * 0.33, 312));
   const [active,setActive] = useState(0);
@@ -105,6 +140,7 @@ function MealDeck({window,property}:{window:ReturnType<typeof mealWindow>;proper
   const names = {breakfast:'Tiffin',lunch:'Lunch',dinner:'Dinner'};
   const {role} = useSession();
   const resident = role==='resident';
+  const [dialFailed,setDialFailed]=useState(false);
   const todayMenu = useResource<DayMenu>('/menu/' + window.day);
   const tomorrowMenu = useResource<DayMenu>('/menu/' + window.tomorrow);
   return <Screen brandHeader title={property.name}>
@@ -151,12 +187,13 @@ function MealDeck({window,property}:{window:ReturnType<typeof mealWindow>;proper
             </View>
           </View>
           <Status kind="inline" {...menu}/>
-          {menu.data && [
-            ['Items served',menu.data.meals[meal] ?? 'Unavailable'],
-            ['Timings',property.times[meal].start+' – '+property.times[meal].end],
-          ].map(([label,value])=><View key={label} style={[styles.row,{alignItems:'baseline'}]}>
-            <Text numberOfLines={1} style={[styles.label,{minWidth:92,flexShrink:0}]}>{label}</Text><Text style={[styles.text,{flex:1}]}>{value}</Text>
-          </View>)}
+          {menu.data && <>
+            <Text style={styles.value}>{menu.data.meals[meal] ?? 'Menu unavailable'}</Text>
+            <View style={styles.serviceTime}>
+              <Ionicons name="time-outline" size={18} color={c.muted}/>
+              <Text style={styles.text}>{property.times[meal].start} – {property.times[meal].end}</Text>
+            </View>
+          </>}
         </View>
         </View>
       </View>;})}
@@ -169,12 +206,21 @@ function MealDeck({window,property}:{window:ReturnType<typeof mealWindow>;proper
       </Pressable>)}
     </View>
     </View>
-    {!resident && <KitchenCount slot={window.slots[0]}/>}
+    {resident ? <ResidentNextMeal slot={window.slots[0]} times={property.times}/> : <KitchenCount {...count}/>}
     <View style={styles.card}>
       <View style={styles.row}><Ionicons name="leaf-outline" size={20} color="#315549"/><Text style={styles.h2}>{resident ? 'Your meals' : 'Meal instructions'}</Text></View>
       <Text style={styles.text}>{property.instructions}</Text>
-      {resident && !!property.contact && <Button title={'Call '+property.contact} kind="secondary" icon="call-outline" onPress={()=>void Linking.openURL('tel:'+property.contact.replace(/[^+0-9]/g,''))}/>}
-      {resident && <Button title="Submit meal absence request" onPress={()=>router.push('/meal-absence')}/>}
+      {resident && <Button title="Skip my meal" onPress={()=>router.push('/meal-absence')}/>}
     </View>
+    {resident && <View style={styles.fieldGroup}>
+      <Button title="Contact owner" kind="secondary" icon="call-outline" disabled={!property.contact}
+        onPress={async()=>{
+          setDialFailed(false);
+          try {await Linking.openURL('tel:'+property.contact.replace(/[^+0-9]/g,''));}
+          catch {setDialFailed(true);}
+        }}/>
+      {!property.contact && <Text style={styles.muted}>The owner hasn’t added a contact number yet.</Text>}
+      {dialFailed && <Text selectable accessibilityRole="alert" style={styles.text}>Call {property.contact} directly.</Text>}
+    </View>}
   </Screen>;
 }

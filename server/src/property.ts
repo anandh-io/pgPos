@@ -3,9 +3,11 @@ import {label,money} from './validation.js';
 
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/,'Use 24-hour time (HH:MM).');
 const period = z.object({start:clock,end:clock});
+export const placeholderPhone='0000000000';
+export const phoneNumber=z.string().trim().regex(/^(?:\+?\d[\d -]{6,17}\d)?$/,'Enter a valid contact number.');
 export const property = z.object({
   name:label,floors:z.number().int().min(1).max(999),advance:money,
-  contact:z.string().trim().regex(/^(?:\+?\d[\d -]{6,17}\d)?$/,'Enter a valid contact number.'),
+  contact:phoneNumber.optional(),
   instructions:z.string().trim().max(500),
   times:z.object({breakfast:period,lunch:period,dinner:period}),
 }).refine(({times:t})=>t.breakfast.start<t.breakfast.end && t.breakfast.end<=t.lunch.start &&

@@ -1,16 +1,14 @@
 import {LoadingSkeleton,type SkeletonKind} from './LoadingSkeleton';
 import {useCallback,useRef, useState, type ReactNode} from 'react';
-import {Image,Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputProps} from 'react-native';
+import {Image,Modal, Platform, Pressable, ScrollView, Text, TextInput, View, type TextInputProps} from 'react-native';
 import DateTimePicker, {type DateTimePickerEvent} from '@react-native-community/datetimepicker';
 import {Ionicons} from '@expo/vector-icons';
 import {router,useFocusEffect,useSegments} from 'expo-router';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {errorMessage,useResource,useSession} from './api';
 
-export const c = {paper:'#fffdfa',white:'#fffdf8',ink:'#212820',muted:'#5d665a',line:'#e8e1d4',green:'#181817',pale:'#f2f0ed',orange:'#f7e7c9',red:'#9b322c'};
-export const balanceColor = (balance:number) => balance > 0 ? c.red : balance < 0 ? '#216044' : c.ink;
-export const bodyFont = 'Manrope_500Medium';
-export const boldFont = 'Manrope_800ExtraBold';
+import {c,layout,styles} from './theme';
+export {balanceColor,bodyFont,boldFont,c,layout,styles} from './theme';
 export const today = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format(new Date());
 export const monthNow = () => today().slice(0,7);
 const dateFormat = new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeZone:'UTC'});
@@ -31,29 +29,6 @@ export function shiftMonth(value:string, amount:number) {
   date.setUTCMonth(date.getUTCMonth() + amount);
   return date.toISOString().slice(0,7);
 }
-export const styles = StyleSheet.create({
-  page:{flex:1,backgroundColor:c.paper},
-  content:{paddingHorizontal:24,paddingBottom:32,gap:18,width:'100%',maxWidth:500,alignSelf:'center'},
-  top:{width:'100%',maxWidth:500,alignSelf:'center',paddingHorizontal:24,paddingBottom:16,flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:10},
-  navigationBar:{paddingBottom:12,marginBottom:16,borderBottomWidth:StyleSheet.hairlineWidth,borderBottomColor:c.line},
-  backButton:{width:44,height:44,borderRadius:14,alignItems:'center',justifyContent:'center',backgroundColor:'#edf1ed'},
-  navigationTitle:{color:c.ink,fontFamily:boldFont,fontSize:20,lineHeight:27,letterSpacing:-0.45,textAlign:'left'},
-  value:{color:c.ink,fontFamily:bodyFont,fontSize:17,lineHeight:24},
-  emphasis:{color:c.ink,fontFamily:boldFont,fontSize:16,lineHeight:24},
-  h2:{color:c.ink,fontFamily:boldFont,fontSize:19,lineHeight:25},
-  text:{color:c.ink,fontFamily:bodyFont,fontSize:16,lineHeight:24},
-  muted:{color:c.muted,fontFamily:bodyFont,fontSize:14,lineHeight:20},
-  label:{color:c.ink,fontFamily:boldFont,fontSize:14,lineHeight:20},
-  card:{backgroundColor:'#fffefa',borderRadius:22,borderWidth:1,borderColor:'#e6e2d9',padding:20,gap:14,
-    shadowColor:'#413a29',shadowOffset:{width:0,height:2},shadowRadius:6,shadowOpacity:0.055,elevation:1},
-  row:{flexDirection:'row',alignItems:'center',gap:10},
-  spread:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:12},
-  wrap:{flexDirection:'row',flexWrap:'wrap',gap:8,alignItems:'center'},
-  input:{borderColor:c.line,borderWidth:1,borderRadius:13,backgroundColor:c.white,color:c.ink,paddingHorizontal:13,paddingVertical:11,minHeight:48,fontFamily:bodyFont,fontSize:16},
-  button:{minHeight:46,paddingHorizontal:16,paddingVertical:10,borderRadius:24,alignItems:'center',justifyContent:'center',flexDirection:'row',gap:7},
-  icon:{width:46,height:46,borderRadius:23,borderColor:c.line,borderWidth:1,backgroundColor:c.white,justifyContent:'center',alignItems:'center'},
-  divider:{height:1,backgroundColor:c.line},
-});
 export function IconButton({icon,label,onPress,disabled=false}:{icon:keyof typeof Ionicons.glyphMap;label:string;onPress:()=>void;disabled?:boolean}) {
   return <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} style={({pressed})=>[styles.icon,{opacity:disabled ? .4 : pressed ? .7 : 1}]}><Ionicons name={icon} size={21} color={c.ink}/></Pressable>;
 }
@@ -73,7 +48,7 @@ function OwnerProfileButton() {
       <Ionicons name="person-outline" size={21} color="#205344"/>}
   </Pressable>;
 }
-export function Screen({title,children,back=false,action,scrollable=true,brandHeader=false}:{brandHeader?:boolean;scrollable?:boolean;title:string;children:ReactNode;back?:boolean;action?:ReactNode}) {
+export function Screen({title,children,back=false,backLabel='Back',action,scrollable=true,brandHeader=false}:{brandHeader?:boolean;scrollable?:boolean;title:string;children:ReactNode;back?:boolean;backLabel?:string;action?:ReactNode}) {
   const insets = useSafeAreaInsets();
   const {role,signOut}=useSession();
   const logout=useSave();
@@ -89,21 +64,22 @@ export function Screen({title,children,back=false,action,scrollable=true,brandHe
       {role==='resident' && <Button confirm="You can sign in again with your resident ID." title="Sign out" icon="log-out-outline" kind="secondary" disabled={logout.saving} onPress={()=>void logout.run(signOut,'')}/>}
       {role==='owner' && <OwnerProfileButton/>}
     </View>}
-    <View style={[styles.top,brandHeader && {paddingBottom:24},back && styles.navigationBar]}>
-      {back && <Pressable accessibilityRole="button" accessibilityLabel="Go back"
+    <View style={[styles.top,brandHeader && {paddingBottom:24},back && styles.navigationBar,back && styles.sectionHeader]}>
+      {back && <View style={styles.headerSide}><Pressable accessibilityRole="button" accessibilityLabel={backLabel==='Back' ? 'Go back' : 'Back to '+backLabel}
         onPress={()=>router.canGoBack() ? router.back() : router.replace(role==='resident' ? '/my-meals' : '/home')}
-        style={({pressed})=>[styles.backButton,pressed && {backgroundColor:'#dce6df'}]}>
-        <Ionicons name="arrow-back" size={21} color="#20483d"/>
-      </Pressable>}
+        style={({pressed})=>[styles.sectionBack,pressed && {opacity:0.7}]}>
+        <Ionicons name="chevron-back" size={19} color={c.ink}/>
+        <Text style={styles.sectionBackText}>{backLabel}</Text>
+      </Pressable></View>}
       {title === 'PgPos' && <BrandIcon/>}
-      <View style={{flex:1}}>
-        {brandHeader && <Text style={[styles.muted,{fontSize:16,lineHeight:22}]}>Welcome to</Text>}
-        <Text accessibilityRole="header" style={[styles.navigationTitle,brandHeader && {color:'#20483d',fontSize:23,lineHeight:30}]}>{title}</Text>
+      <View style={styles.fill}>
+        {brandHeader && <Text style={styles.welcome}>Welcome to</Text>}
+        <Text accessibilityRole="header" style={[styles.navigationTitle,back && styles.sectionTitle,brandHeader && styles.businessTitle]}>{title}</Text>
       </View>
-      {action}
+      {back ? <View style={styles.headerSide}>{action}</View> : action}
     </View>
     {!!logout.error && <SaveState {...logout}/>}
-    {scrollable ? <ScrollView ref={scroll} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.content,{paddingBottom:hasFloatingTabs ? 112 + insets.bottom : 28 + (back ? insets.bottom : 0)}]}>{children}</ScrollView> : children}
+    {scrollable ? <ScrollView ref={scroll} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.content,{paddingBottom:hasFloatingTabs ? layout.tabClearance + insets.bottom : 28 + (back ? insets.bottom : 0)}]}>{children}</ScrollView> : children}
   </View>;
 }
 const buttonColors = {
@@ -118,13 +94,13 @@ export function Button({title,onPress,kind='primary',disabled=false,icon,confirm
   const {backgroundColor,color} = buttonColors[kind];
   return <><Pressable accessibilityRole="button" onPress={confirm ? ()=>setAsking(true) : onPress} disabled={disabled}
     style={({pressed})=>[styles.button,{backgroundColor,opacity:disabled ? .5 : pressed ? .75 : 1}]}>
-    {icon && <Ionicons name={icon} size={17} color={color}/>}<Text style={[styles.label,{color}]}>{title}</Text>
+    {icon && <Ionicons name={icon} size={17} color={color}/>}<Text style={[styles.emphasis,{color,flexShrink:1,textAlign:'center'}]}>{title}</Text>
   </Pressable>
     {asking && confirm && <ActionDialog title={title+'?'} message={confirm} action={title} onCancel={()=>setAsking(false)}
       onDone={()=>{setAsking(false);if(!disabled)onPress();}}/>}
   </>;
 }
-export function ActionDialog({title,message,action,onDone,onCancel}:{title:string;message:string;action:string;onDone:()=>void;onCancel?:()=>void}) {
+export function ActionDialog({title,message,action,onDone,onCancel,children,disabled=false}:{children?:ReactNode;disabled?:boolean;title:string;message:string;action:string;onDone:()=>void;onCancel?:()=>void}) {
   return <Modal transparent animationType="fade" onRequestClose={onCancel ?? onDone}>
     <View style={{flex:1,backgroundColor:'rgba(20,31,27,.38)',justifyContent:'center',alignItems:'center',padding:24}}>
       <View accessibilityViewIsModal style={[styles.card,{width:'100%',maxWidth:400,maxHeight:'90%',padding:0}]}>
@@ -132,7 +108,8 @@ export function ActionDialog({title,message,action,onDone,onCancel}:{title:strin
           <Ionicons name={onCancel ? 'help-circle-outline' : 'checkmark-circle-outline'} size={30} color="#205344"/>
           <Text accessibilityRole="header" style={styles.h2}>{title}</Text>
           <Text style={styles.text}>{message}</Text>
-          <Button title={action} onPress={onDone}/>
+          {children}
+          <Button title={action} disabled={disabled} onPress={onDone}/>
           {onCancel && <Button title="Cancel" kind="secondary" onPress={onCancel}/>}
         </ScrollView>
       </View>
@@ -141,11 +118,11 @@ export function ActionDialog({title,message,action,onDone,onCancel}:{title:strin
 }
 export function Chip({label,onPress,selected=false}:{label:string;onPress:()=>void;selected?:boolean}) {
   return <Pressable accessibilityRole="button" accessibilityState={{selected}} onPress={onPress} style={[styles.button,{backgroundColor:selected ? c.green : c.white,borderWidth:1,borderColor:selected ? c.green : c.line}]}>
-    <Text style={[styles.label,{color:selected ? c.white : c.ink}]}>{label}</Text>
+    <Text style={[styles.label,{color:selected ? c.white : c.ink,flexShrink:1,textAlign:'center'}]}>{label}</Text>
   </Pressable>;
 }
 export function Field({label,...props}:TextInputProps & {label:string}) {
-  return <View style={{gap:6}}><Text style={styles.label}>{label}</Text><TextInput placeholderTextColor={c.muted} accessibilityLabel={label} {...props} style={[styles.input,props.multiline && {minHeight:82,textAlignVertical:'top'},props.style]}/></View>;
+  return <View style={styles.fieldGroup}><Text style={styles.label}>{label}</Text><TextInput placeholderTextColor={c.muted} accessibilityLabel={label} {...props} style={[styles.input,props.multiline && {minHeight:82,textAlignVertical:'top'},props.style]}/></View>;
 }
 export function Status({busy,error,reload,data,kind,count}:{busy?:boolean;error?:string;reload?:()=>void;data?:unknown;kind?:SkeletonKind;count?:number}) {
   if (error) return <View style={styles.card}>
@@ -158,10 +135,10 @@ export function Status({busy,error,reload,data,kind,count}:{busy?:boolean;error?
 export function Empty({text}:{text:string}) {
   return <View style={styles.card}><Text style={styles.muted}>{text}</Text></View>;
 }
-export function Row({title,sub,right,onPress}:{title:string;sub?:string;right?:ReactNode;onPress?:()=>void}) {
-  const content = <><View style={{flex:1,gap:3}}><Text style={onPress ? styles.text : sub ? styles.muted : styles.label}>{title}</Text>{sub && <Text style={onPress ? styles.muted : styles.value}>{sub}</Text>}</View>{right}{onPress && <Ionicons name="chevron-forward" size={18} color={c.muted}/>}</>;
+export function Row({title,sub,right,onPress,icon}:{icon?:keyof typeof Ionicons.glyphMap;title:string;sub?:string;right?:ReactNode;onPress?:()=>void}) {
+  const content = <>{icon && <Ionicons name={icon} size={20} color={c.muted}/>}<View style={{flex:1,gap:3}}><Text style={onPress ? styles.emphasis : sub ? styles.muted : styles.text}>{title}</Text>{sub && <Text style={onPress ? styles.muted : styles.value}>{sub}</Text>}</View>{right}{onPress && <Ionicons name="chevron-forward" size={18} color={c.muted}/>}</>;
   return onPress
-    ? <Pressable accessibilityRole="button" onPress={onPress} style={[styles.spread,{minHeight:48,paddingVertical:5}]}>{content}</Pressable>
+    ? <Pressable accessibilityRole="button" onPress={onPress} style={[styles.spread,{minHeight:52,paddingVertical:8}]}>{content}</Pressable>
     : <View style={[styles.spread,{minHeight:42}]}>{content}</View>;
 }
 export function Pagination({page,pages,onPage}:{page:number;pages:number;onPage:(n:number)=>void}) {
@@ -170,7 +147,7 @@ export function Pagination({page,pages,onPage}:{page:number;pages:number;onPage:
 export function MonthPicker({value,onChange,min}:{value:string;min?:string;onChange:(month:string)=>void}) {
   return <View style={[styles.card,styles.spread]}>
     <IconButton icon="chevron-back" label="Previous month" disabled={!!min && value<=min} onPress={()=>onChange(shiftMonth(value,-1))}/>
-    <Text style={styles.h2}>{monthLabel(value)}</Text>
+    <Text style={[styles.h2,{flex:1,textAlign:'center'}]}>{monthLabel(value)}</Text>
     <IconButton icon="chevron-forward" label="Next month" disabled={value>=monthNow()} onPress={()=>onChange(shiftMonth(value,1))}/>
   </View>;
 }
@@ -195,7 +172,7 @@ export function DateField({label,value,onChange,min,max}:{label:string;value:str
     <Ionicons name="chevron-down" size={17} color={c.muted}/>
   </>;
   const fieldStyle = [styles.input,styles.spread,focused && {borderColor:'#205344'}];
-  if (Platform.OS === 'web') return <View style={{gap:6}}>
+  if (Platform.OS === 'web') return <View style={styles.fieldGroup}>
     <Text style={styles.label}>{label}</Text>
     <View style={fieldStyle}>
       {face}
@@ -209,7 +186,7 @@ export function DateField({label,value,onChange,min,max}:{label:string;value:str
     </View>
   </View>;
   const picker = <DateTimePicker value={localDate(draft || value || today())} minimumDate={min ? localDate(min) : undefined} maximumDate={max ? localDate(max) : undefined} onChange={select} display={Platform.OS === 'ios' ? 'spinner' : 'default'} themeVariant="light"/>;
-  return <View style={{gap:6}}><Text style={styles.label}>{label}</Text>
+  return <View style={styles.fieldGroup}><Text style={styles.label}>{label}</Text>
     <Pressable accessibilityRole="button" accessibilityLabel={label+', '+caption} style={fieldStyle}
       onFocus={()=>setFocused(true)} onBlur={()=>setFocused(false)}
       onPress={()=>{setDraft(value || today());setOpen(true);}}>{face}</Pressable>

@@ -2,7 +2,7 @@ import {Tabs} from 'expo-router';
 import {Ionicons} from '@expo/vector-icons';
 import {Pressable,StyleSheet,View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {c} from './ui';
+import {c,styles as shared} from './theme';
 
 type Tab = {name:string;label:string;icon:keyof typeof Ionicons.glyphMap};
 export function BottomTabs({tabs}:{tabs:Tab[]}) {
@@ -33,7 +33,7 @@ export function BottomTabs({tabs}:{tabs:Tab[]}) {
 
 const styles = StyleSheet.create({
   footer:{position:'absolute',left:0,right:0,bottom:0,backgroundColor:'transparent'},
-  frame:{width:'100%',maxWidth:500,alignSelf:'center',paddingHorizontal:24},
+  frame:{...shared.frame,...shared.gutters},
   dock:{alignSelf:'flex-start',maxWidth:'100%',flexDirection:'row',alignItems:'center',gap:8,padding:8,
     borderRadius:40,backgroundColor:'#f2f0ea',borderWidth:1,borderColor:c.line},
   tab:{width:60,height:60,borderRadius:30,
