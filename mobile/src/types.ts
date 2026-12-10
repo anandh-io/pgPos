@@ -10,12 +10,13 @@ export type Person = {
   _id:string;name:string;phone:string;address:string;idType:string;idStatus:string;aadhaarLast4?:string; occupation?:string; emergencyPhone?:string; verifiedOn?:string;
   floor:string;room:string;moveIn:string;defaultRent:number;moveOut?:string;bed?:string;
   alternatePhone?:string;emergency?:string;workplace?:string;notes?:string;hasPhoto?:boolean;
+  statusHistory?:{status:'active'|'inactive';start:string;end?:string}[];
 };
-export type Entry = {id:string;kind:'paidEdit'|'balanceEdit'|'payment'|'reversal'|'apply'|'adjustment'|'advance'|'refund';amount:number;date:string;note?:string;method?:string;reverses?:string};
+export type Entry = {id:string;kind:'paidEdit'|'balanceEdit'|'payment'|'reversal'|'apply'|'adjustment'|'advance'|'refund';amount:number;date:string;recordedAt?:string;note?:string;method?:string;reverses?:string};
 export type Bill = {
   standardRent?:number;
   paymentMode?:'Cash'|'Bank'|'Hybrid';
-  _id:string;month:string;floor:string;room:string;rent:number;electricity:number;entries:Entry[];
+  _id:string;month:string;floor:string;room:string;rent:number;electricity:number;customCharges?:{id:string;title:string;amount:number}[];entries:Entry[];
   opening:number;adjustments:number;payable:number;collected:number;advanceApplied:number;balance:number;status:string;
 };
 export type Detail = Person & {loginUsername?:string;ledger:Entry[];advance:{available:number;received:number;refunded:number;applied:number};bills:Bill[]};
@@ -24,6 +25,6 @@ export type RentRow = {person:Pick<Person,'_id'|'name'|'floor'|'room'|'defaultRe
 export type Report = Paged<RentRow> & {floors:string[];rooms:string[];totals:{paid:number;partial:number;unpaid:number;missing:number;collected:number;due:number}};
 
 export type PropertySettings = {
-  name:string;floors:number;advance:number;contact:string;instructions:string;
+  name:string;floors:number;advance:number;contact:string;address2?:string;city?:string;instructions:string;
   times:Record<typeof mealKeys[number],{start:string;end:string}>;
 };

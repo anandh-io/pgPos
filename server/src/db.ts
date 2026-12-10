@@ -1,8 +1,9 @@
 import 'dotenv/config';
+import {randomUUID} from 'node:crypto';
 import {defaults,placeholderPhone} from './property.js';
 import {prepareLocalMongo} from './localMongo.js';
 import {MongoClient,type Collection,type Document} from 'mongodb';
-import type {Bill, Menu, Resident} from './domain.js';
+import type {Bill, Menu, Receipt, Resident} from './domain.js';
 
 export async function connect() {
   const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017';
@@ -21,7 +22,7 @@ export async function openWorkspace(client:MongoClient,workspace='',businessName
   function collection<T extends Document>(name:string):Collection<T> {
     return db.collection<T>(workspace ? 'pg_'+workspace+'_'+name : name);
   }
-  const accounts=db.collection<{_id:string;ownerName:string;businessName:string;username?:string;phoneNumber?:string;profileImage?:string;passwordHash:string;workspace:string}>('ownerAccounts');
+  const accounts=db.collection<{_id:string;ownerName:string;businessName:string;address1?:string;address2?:string;city?:string;state?:string;username?:string;phoneNumber?:string;profileImage?:string;passwordHash:string;workspace:string}>('ownerAccounts');
   const residents = collection<Resident>('residents');
   const rooms = collection<{_id:string;floor:string;room:string;defaultRent:number;ac?:boolean;deleted?:boolean}>('rooms');
   // Keep the most recent resident's rate as the initial default for legacy rooms.
@@ -37,13 +38,14 @@ export async function openWorkspace(client:MongoClient,workspace='',businessName
   const floorNumbers = (await rooms.distinct('floor',{deleted:{$ne:true}})).map(Number).filter(n=>Number.isInteger(n) && n<=999);
   await settings.updateOne({_id:'property'},{$setOnInsert:{...defaults,name:businessName,floors:Math.max(1,...floorNumbers)}},{upsert:true});
   const bills = collection<Bill>('bills');
-  const owners = collection<{_id:string; password:string;username?:string;ownerName?:string;businessName?:string;phoneNumber?:string;profileImage?:string;passwordHash?:string}>('owners');
+  const owners = collection<{_id:string; password:string;username?:string;ownerName?:string;businessName?:string;address1?:string;address2?:string;city?:string;state?:string;phoneNumber?:string;profileImage?:string;passwordHash?:string}>('owners');
   const previousContact=(await settings.findOne({_id:'property'},{projection:{contact:1}}))?.contact;
   const missingPhone={phoneNumber:{$exists:false}} as const;
   const initialPhone={$set:{phoneNumber:previousContact || placeholderPhone}};
   if (workspace) await accounts.updateOne({workspace,...missingPhone},initialPhone);
   else await owners.updateOne({_id:'owner',...missingPhone},initialPhone);
   const counters = collection<{_id:string;value:number}>('counters');
+  const receipts = db.collection<Receipt>('receiptShares');
   const sessions = db.collection<{_id:string; expires?:Date;account?:string;residentId?:string;generation?:string}>('sessions');
   const foods = collection<{_id:string;text:string;photoId:string}>('foods');
   const mealPhotos = collection<{_id:string;image:string}>('mealPhotos');
@@ -62,6 +64,30 @@ export async function openWorkspace(client:MongoClient,workspace='',businessName
     bills.createIndex({residentId:1,month:1}, {unique:true}),
     bills.createIndex({month:1,floor:1,room:1}),
     sessions.createIndex({expires:1},{expireAfterSeconds:0}),
+    receipts.createIndex({workspace:1,residentId:1,month:1},{unique:true}),
   ]);
-  return {client,accounts,dailyMenus,foods,mealPhotos,settings,counters,rooms,residents,bills,owners,sessions,menus,overrides,absences,residentAccess};
+  return {client,accounts,dailyMenus,foods,mealPhotos,settings,counters,receipts,rooms,residents,bills,owners,sessions,menus,overrides,absences,residentAccess};
+}
+
+export async function migrateLegacyPayments(bills:Collection<Bill>) {
+  let migratedCount=0;
+  for await (const bill of bills.find({$or:[{'entries.kind':'paidEdit'},{paid:{$gt:0}},{paymentMode:{$exists:true}}]} as never)) {
+    const raw=bill as Bill & {paid?:number;paymentDate?:string;paymentMode?:string};
+    const entries=[...(raw.entries ?? [])];
+    const previousCollected=entries.reduce((total,entry)=>total+(entry.kind==='payment'?entry.amount:entry.kind==='reversal'?-entry.amount:entry.kind==='paidEdit'?entry.amount:0),0);
+    const migrated=entries.map(entry=>{
+      if(entry.kind!=='paidEdit')return entry;
+      if(entry.amount>=0)return {...entry,kind:'payment' as const,method:entry.method ?? raw.paymentMode ?? 'Other',note:undefined};
+      return {...entry,kind:'reversal' as const,amount:Math.abs(entry.amount),method:entry.method ?? raw.paymentMode ?? 'Other',note:undefined};
+    });
+    if(typeof raw.paid==='number' && Number.isFinite(raw.paid) && raw.paid!==previousCollected){
+      const difference=raw.paid-previousCollected;
+      const validDate=(value?:string)=>value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
+      const date=validDate(raw.paymentDate) ?? [...migrated].reverse().find(entry=>validDate(entry.date))?.date ?? `${raw.month}-01`;
+      migrated.push({id:randomUUID(),kind:difference>0?'payment':'reversal',amount:Math.abs(difference),date,method:raw.paymentMode ?? 'Other',recordedAt:new Date().toISOString(),note:'Migrated from existing monthly paid amount'});
+    }
+    await bills.updateOne({_id:raw._id},{$set:{entries:migrated},$unset:{paid:'',paymentDate:'',paymentMode:''}} as never);
+    migratedCount++;
+  }
+  return migratedCount;
 }

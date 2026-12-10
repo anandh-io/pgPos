@@ -2,7 +2,7 @@ import 'dotenv/config';
 import {readFile} from 'node:fs/promises';
 import type {Resident} from './domain.js';
 import {randomUUID} from 'node:crypto';
-import {connect} from './db.js';
+import {connect,openWorkspace} from './db.js';
 import {placeholderPhone} from './property.js';
 import {passwordHash} from './auth.js';
 import {monthNow, today} from './domain.js';
@@ -29,7 +29,6 @@ try {
     console.log(result.upsertedCount ? 'Owner created.' : 'Owner already exists.');
   } else if (action === 'seed') {
     const demoPhoto = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XWioAAAAASUVORK5CYII=';
-    const breakfast = ['Idli and sambar','Pongal','Dosa and chutney','Upma','Poori masala','Idiyappam','Uttapam'];
     const names = ['Kavya Raman','Nila Kumar','Maya Das','Asha Nair','Tara Rao',
       'Arun Mani','Meera Iyer','Kiran Sethi','Priya Dev','Vikram Sen',
       'Isha Balan','Ravi Anand','Anu Menon','Deepak Roy','Leela Shah',
@@ -86,10 +85,22 @@ try {
           }
         }
       }
-      await db.menus.updateOne({_id:today()},{$setOnInsert:{week:breakfast.map(item=>({breakfast:item,lunch:'Rice, sambar and poriyal',dinner:'Chapati and kurma'}))}},{upsert:true,session});
     }));
     console.log('Fictional demo data ready.');
-  } else throw new Error('Choose owner or seed.');
+  } else if (action === 'clear-menus' && process.argv.includes('--confirm')) {
+    const accounts=await db.accounts.find({},{projection:{workspace:1,businessName:1}}).toArray();
+    const workspaces=[db,...await Promise.all(accounts.map(account=>openWorkspace(db.client,account.workspace,account.businessName)))];
+    const totals={weekly:0,overrides:0,daily:0};
+    for (const workspace of workspaces) {
+      const [weekly,overrides,daily]=await Promise.all([
+        workspace.menus.deleteMany({}),workspace.overrides.deleteMany({}),workspace.dailyMenus.deleteMany({}),
+      ]);
+      totals.weekly+=weekly.deletedCount;
+      totals.overrides+=overrides.deletedCount;
+      totals.daily+=daily.deletedCount;
+    }
+    console.log('Cleared menu setup data: '+JSON.stringify(totals));
+  } else throw new Error('Choose owner, seed, or clear-menus --confirm.');
 } finally {
   await db.client.close();
 }

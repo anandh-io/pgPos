@@ -143,7 +143,8 @@ function MealDeck({window,property,count}:{count:CountNavigation;window:ReturnTy
   const [dialFailed,setDialFailed]=useState(false);
   const todayMenu = useResource<DayMenu>('/menu/' + window.day);
   const tomorrowMenu = useResource<DayMenu>('/menu/' + window.tomorrow);
-  return <Screen brandHeader title={property.name}>
+  const businessAddress=[property.address2,property.city].map(value=>value?.trim()).filter(Boolean).join(', ');
+  return <Screen brandHeader title={property.name} subtitle={businessAddress || undefined}>
     <View style={{gap:4}}>
     <View {...responder.panHandlers} style={{height:(sizes.some(Number.isFinite) ? Math.max(...sizes.filter(Number.isFinite)) : photoHeight+110) + 14*(last-position),
       ...(Platform.OS==='web' ? {touchAction:'pan-y' as const} : {})}}>
@@ -167,15 +168,19 @@ function MealDeck({window,property,count}:{count:CountNavigation;window:ReturnTy
               {scale:1-depth*0.05-dismissed*0.08},{rotate:(depth*1.4-dismissed*5)+'deg'}]}}>
         <View style={[styles.card,{padding:0,gap:0,borderRadius:30,overflow:'hidden',backgroundColor:['#fffdfa','#fcf4e9','#f4edf5'][index]}]}>
         <View>
-          {menu.busy && !menu.data ? <View style={{height:photoHeight,backgroundColor:'#e4e9e2'}}/> :
-          <Image source={menu.data?.meals[meal] && menu.data.photos?.[meal] ? {uri:menu.data.photos[meal]} : require('../../assets/meal.jpg')} accessibilityLabel={names[meal]+' meal photo'} resizeMode="cover" style={{width:'100%',height:photoHeight}}/>}
+          {menu.busy && !menu.data ? <View style={{height:photoHeight,backgroundColor:'#e4e9e2'}}/> : menu.data?.meals[meal] ?
+          <Image source={menu.data.photos?.[meal] ? {uri:menu.data.photos[meal]} : require('../../assets/meal.jpg')} accessibilityLabel={names[meal]+' meal photo'} resizeMode="cover" style={{width:'100%',height:photoHeight}}/> :
+          <View style={{height:photoHeight,backgroundColor:'#f2f4f0',alignItems:'center',justifyContent:'center',gap:10}}>
+            <Ionicons name="restaurant-outline" size={30} color={c.muted}/>
+            <Text style={styles.muted}>{menu.error ? 'Meal details unavailable' : 'Meal not added yet'}</Text>
+          </View>}
           {menu.data && <View style={{position:'absolute',top:16,left:16,minHeight:46,justifyContent:'center'}}>
             <View style={{backgroundColor:'#fffdfa',borderRadius:18,paddingHorizontal:12,paddingVertical:6}}>
-              <Text style={styles.label}>{menu.data.meals[meal] ? menu.data.types?.[meal] ?? 'Type unspecified' : 'Unavailable'}</Text>
+              <Text style={styles.label}>{menu.data.meals[meal] ? menu.data.types?.[meal] ?? 'Type unspecified' : 'Not set'}</Text>
             </View>
           </View>}
           {!resident && <View style={{position:'absolute',top:16,right:16}}>
-            <Button title="Change" icon="create-outline" onPress={()=>router.push({pathname:'/menu',params:{mode:'edit',meal,date:day}})}/>
+            <Button title="Edit" icon="create-outline" onPress={()=>router.push({pathname:'/menu',params:{mode:'edit',meal,date:day}})}/>
           </View>}
         </View>
         <View style={{paddingHorizontal:18,paddingVertical:18,gap:8}}>
@@ -188,7 +193,7 @@ function MealDeck({window,property,count}:{count:CountNavigation;window:ReturnTy
           </View>
           <Status kind="inline" {...menu}/>
           {menu.data && <>
-            <Text style={styles.value}>{menu.data.meals[meal] ?? 'Menu unavailable'}</Text>
+            {menu.data.meals[meal] && <Text style={styles.value}>{menu.data.meals[meal]}</Text>}
             <View style={styles.serviceTime}>
               <Ionicons name="time-outline" size={18} color={c.muted}/>
               <Text style={styles.text}>{property.times[meal].start} – {property.times[meal].end}</Text>

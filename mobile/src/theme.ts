@@ -13,6 +13,7 @@ const spread={flexDirection:'row',alignItems:'center',justifyContent:'space-betw
 
 export const styles = StyleSheet.create({
   frame,
+  receiptWebView:{flex:1,width:'100%',backgroundColor:'#f4f5f2'},
   gutters:{paddingHorizontal:layout.gutter},
   fill:{flex:1},
   mealSheetOverlay:{flex:1,justifyContent:'flex-end',alignItems:'center',backgroundColor:'transparent'},
@@ -33,6 +34,7 @@ export const styles = StyleSheet.create({
   wrapSpread:{...spread,flexWrap:'wrap'},
   welcome:{color:c.muted,fontFamily:bodyFont,fontSize:typeSize.body,lineHeight:22},
   businessTitle:{color:'#20483d',fontFamily:boldFont,fontSize:typeSize.brand,lineHeight:30},
+  businessSubtitle:{color:c.muted,fontFamily:bodyFont,fontSize:typeSize.label,lineHeight:20,marginTop:2},
   page:{flex:1,backgroundColor:c.paper},
   content:{...frame,paddingHorizontal:layout.gutter,paddingBottom:32,gap:18},
   top:{...frame,paddingHorizontal:layout.gutter,paddingBottom:16,flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:10},

@@ -48,7 +48,7 @@ function OwnerProfileButton() {
       <Ionicons name="person-outline" size={21} color="#205344"/>}
   </Pressable>;
 }
-export function Screen({title,children,back=false,backLabel='Back',action,scrollable=true,brandHeader=false}:{brandHeader?:boolean;scrollable?:boolean;title:string;children:ReactNode;back?:boolean;backLabel?:string;action?:ReactNode}) {
+export function Screen({title,children,back=false,backLabel='Back',action,scrollable=true,brandHeader=false,subtitle}:{brandHeader?:boolean;scrollable?:boolean;title:string;children:ReactNode;back?:boolean;backLabel?:string;action?:ReactNode;subtitle?:string}) {
   const insets = useSafeAreaInsets();
   const {role,signOut}=useSession();
   const logout=useSave();
@@ -75,6 +75,7 @@ export function Screen({title,children,back=false,backLabel='Back',action,scroll
       <View style={styles.fill}>
         {brandHeader && <Text style={styles.welcome}>Welcome to</Text>}
         <Text accessibilityRole="header" style={[styles.navigationTitle,back && styles.sectionTitle,brandHeader && styles.businessTitle]}>{title}</Text>
+        {brandHeader && subtitle && <Text numberOfLines={2} style={styles.businessSubtitle}>{subtitle}</Text>}
       </View>
       {back ? <View style={styles.headerSide}>{action}</View> : action}
     </View>

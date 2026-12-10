@@ -3,9 +3,9 @@ import {randomBytes, randomUUID} from 'node:crypto';
 import {MongoServerError,type ClientSession, type Filter} from 'mongodb';
 import {z, ZodError} from 'zod';
 import {AsyncLocalStorage} from 'node:async_hooks';
-import {connect,openWorkspace} from './db.js';
+import {connect,migrateLegacyPayments,openWorkspace} from './db.js';
 import {passwordHash,tokenHash, verifyPassword} from './auth.js';
-import {advanceSummary, eligible, monthNow, resolveMenu, summarize, today, type Menu, type Bill, type Entry, type Resident} from './domain.js';
+import {advanceSummary, eligible, monthNow, resolveMenu, summarize, today, type Menu, type Bill, type Entry, type Receipt, type Resident} from './domain.js';
 import {date, label, menu, money, month, note, pagination, photo, profile, reason} from './validation.js';
 
 import {property,phoneNumber,placeholderPhone} from './property.js';
@@ -49,6 +49,84 @@ function required<T>(value:T|null|undefined, message:string):T {
 }
 const loginAttempts = new Map<string,{count:number; until:number}>();
 app.get('/health', (_req,res) => res.json({ok:true}));
+const escapeHtml=(value:unknown)=>String(value ?? '').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]!));
+const receiptMoney=(paise:number)=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:paise%100?2:0}).format(paise/100);
+function receiptHtml(receipt:Receipt) {
+  const {business,resident,bill}=receipt;
+  const addressLine=[business.address1,business.address2].filter(Boolean).map(escapeHtml).join(' · ');
+  const cityLine=[business.city,business.state].filter(Boolean).map(escapeHtml).join(', ');
+  const chargeItems:[string,number][]=[['Rent',bill.rent],['Electricity',bill.electricity],...bill.customCharges.map(charge=>[charge.title,charge.amount] as [string,number])];
+  const charges=chargeItems.map(([title,amount])=>`<tr><td>${escapeHtml(title)}</td><td class="money">${escapeHtml(receiptMoney(amount))}</td></tr>`).join('');
+  const dateLabel=(date:string)=>new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(date+'T00:00:00Z'));
+  const payments=bill.entries.map(entry=>`<tr><td>${escapeHtml(dateLabel(entry.date))}</td><td>${escapeHtml(entry.method ?? (entry.kind==='reversal'?'Reversed':'Recorded'))}</td><td class="money">${entry.kind==='reversal'?'−':''}${escapeHtml(receiptMoney(entry.amount))}</td></tr>`).join('');
+  const hasPayment=bill.entries.some(entry=>entry.kind==='payment' || entry.kind==='paidEdit');
+  const monthTitle=new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(receipt.month+'-01T00:00:00Z'));
+  const issuedDate=new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeZone:'Asia/Kolkata'}).format(new Date(receipt.issuedAt));
+  const title=hasPayment?'RENT RECEIPT':'RENT STATEMENT';
+  const acknowledgement=hasPayment
+    ? `Received with thanks from <strong>${escapeHtml(resident.name)}</strong> for <strong>${escapeHtml(monthTitle)}</strong>. Total received: <strong>${escapeHtml(receiptMoney(bill.collected))}</strong>.`
+    : `Monthly rent statement for <strong>${escapeHtml(resident.name)}</strong> for <strong>${escapeHtml(monthTitle)}</strong>.`;
+  return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=4,user-scalable=yes"><title>${escapeHtml(business.businessName)} · ${escapeHtml(receipt.invoiceNumber)}</title>
+    <style>
+      *{box-sizing:border-box}
+      body{margin:0;background:#fff;color:#222;font:15px/1.5 Arial,Helvetica,sans-serif}
+      .actions{width:780px;margin:0 auto;padding:12px 24px;text-align:left}
+      .actions button{border:0;border-radius:6px;background:#222;color:#fff;font-size:14px;font-weight:600;padding:9px 15px}
+      .page{width:780px;margin:0 auto;padding:32px 40px}
+      .receipt{padding:0}
+      header{display:flex;justify-content:space-between;align-items:flex-start;gap:28px;margin-bottom:30px}
+      .business-name{font-size:21px;line-height:1.3;font-weight:700;margin:0 0 5px}
+      .business-details{color:#444;font-size:14px;margin:1px 0}
+      .receipt-title{text-align:right;white-space:nowrap}
+      .receipt-title h2{font-size:18px;margin:0 0 5px;letter-spacing:.02em}
+      .period{font-size:14px;color:#444}
+      .document-meta{font-size:13px;color:#444;margin-top:5px}
+      .acknowledgement{margin:0 0 24px;font-size:15px}
+      h3{font-size:14px;font-weight:700;margin:22px 0 7px}
+      table{width:100%;border-collapse:collapse}
+      th{font-size:12px;font-weight:600;color:#444;text-align:left;padding:7px 4px;border-bottom:1px solid #aaa}
+      td{font-size:14px;padding:8px 4px}
+      .money{text-align:right;white-space:nowrap;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+      .total{display:flex;justify-content:space-between;gap:16px;padding:10px 4px;border-top:1px solid #aaa;font-weight:700}
+      .total strong{font-size:16px;font-variant-numeric:tabular-nums;white-space:nowrap}
+      .summary{width:330px;margin:16px 0 0 auto}
+      .summary-row{display:flex;justify-content:space-between;gap:16px;padding:4px 0;font-size:14px}
+      .summary-row strong{font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+      .summary-balance{margin-top:5px;padding-top:8px;border-top:1px solid #aaa;font-weight:700}
+      .credit{color:#216044}.due{color:#a73530}
+      .signatures{display:grid;grid-template-columns:1fr 1fr;gap:72px;margin-top:28px}
+      .signature{padding-top:48px}
+      .signature-line{height:1px;background:#555}
+      .signature-label{font-size:13px;color:#444;margin:7px 0 0}
+      footer{margin-top:24px;font-size:12px;color:#555}
+      @media(max-width:560px){.page{margin:0;padding:24px}.summary{width:100%}}
+      @media print{body{background:#fff}.actions{display:none}.page{margin:0;padding:0}.receipt{padding:0}}
+    </style></head><body>
+      <div class="actions"><button onclick="downloadReceipt()">Download PDF</button></div>
+      <main class="page"><article class="receipt">
+        <header><div class="business">
+          <h1 class="business-name">${escapeHtml(business.businessName)}</h1>
+          ${addressLine?`<p class="business-details">${addressLine}</p>`:''}
+          ${cityLine?`<p class="business-details">${cityLine}</p>`:''}
+          ${business.phoneNumber?`<p class="business-details">${escapeHtml(business.phoneNumber)}</p>`:''}
+        </div><div class="receipt-title"><h2>${title}</h2><div class="period">${escapeHtml(monthTitle)}</div><div class="document-meta">Receipt no. ${escapeHtml(receipt.invoiceNumber)}</div><div class="document-meta">Date: ${escapeHtml(issuedDate)}</div></div></header>
+        <p class="acknowledgement">${acknowledgement}</p>
+        <p class="document-meta">Resident ID: ${escapeHtml(resident.residentCode ?? '')} · Room ${escapeHtml(resident.room)} · Floor ${escapeHtml(resident.floor)} · ${escapeHtml(resident.phone)}</p>
+        <h3>Monthly charges</h3><table><thead><tr><th>Description</th><th class="money">Amount</th></tr></thead><tbody>${charges}</tbody></table>
+        <div class="total"><span>Total payable</span><strong>${escapeHtml(receiptMoney(bill.payable))}</strong></div>
+        <h3>Payments received</h3><table><thead><tr><th>Date</th><th>Method</th><th class="money">Amount</th></tr></thead><tbody>${payments||'<tr><td colspan="3">No payments recorded for this month.</td></tr>'}</tbody></table>
+        <section class="summary"><div class="summary-row"><span>Total received</span><strong>${escapeHtml(receiptMoney(bill.collected))}</strong></div>
+          ${bill.advanceApplied?`<div class="summary-row"><span>Advance applied</span><strong>${escapeHtml(receiptMoney(bill.advanceApplied))}</strong></div>`:''}
+          <div class="summary-row summary-balance"><span>${bill.balance<0?'Credit balance':bill.balance>0?'Balance due':'Status'}</span><strong class="${bill.balance<0?'credit':bill.balance>0?'due':''}">${bill.balance===0?escapeHtml(bill.status):escapeHtml(receiptMoney(Math.abs(bill.balance)))}</strong></div></section>
+        <section class="signatures"><div class="signature"><div class="signature-line"></div><p class="signature-label">Resident signature</p></div><div class="signature"><div class="signature-line"></div><p class="signature-label">Owner / authorised signatory</p></div></section>
+        <footer>Receipt ${escapeHtml(receipt.invoiceNumber)} · ${escapeHtml(business.businessName)}</footer>
+      </article></main><script>function downloadReceipt(){if(window.ReactNativeWebView){window.ReactNativeWebView.postMessage('download-receipt');return;}window.print();}</script>
+    </body></html>`;
+}
+app.get(['/receipt/:id','/api/receipt/:id'],async(req,res)=>{
+  const receipt=required(await root.receipts.findOne({_id:req.params.id}),'Receipt unavailable.');
+  res.type('html').send(receiptHtml(receipt));
+});
 const usernameField=z.string().trim().regex(/^[a-zA-Z][a-zA-Z0-9_.-]{2,39}$/,'Use 3–40 letters, numbers, dots, underscores or hyphens.').transform(value=>value.toLowerCase());
 type LegacyOwner={password:string;username?:string;passwordHash?:string};
 function legacyName(owner:LegacyOwner) {return owner.username ?? owner.password.split('|')[0];}
@@ -103,6 +181,7 @@ app.post('/login', async (req,res) => {
   if (!ownerLogin && !resident) {
     throw new Problem(401,'Check your username and password.');
   }
+  if(ownerLogin) await migrateLegacyPayments(data.bills);
   loginAttempts.delete(key);
   const token = randomBytes(32).toString('hex');
   await db.sessions.insertOne({_id:tokenHash(token),...(account ? {account:account._id} : {}),...(resident ? {residentId:resident._id,...(access ? {generation:access.generation} : {})} : {expires:new Date(now + 30 * 86_400_000)})});
@@ -151,15 +230,16 @@ function mutate<T>(id:string, perform:(resident:Resident, bills:Bill[], session:
 app.get('/owner/profile',async (_req,res)=>{
   const accountId=res.locals.account;
   if(accountId) {
-    const account=required(await root.accounts.findOne({_id:accountId},{projection:{ownerName:1,businessName:1,username:1,phoneNumber:1,profileImage:1}}),'Owner unavailable.');
-    return res.json({ownerName:account.ownerName,businessName:account.businessName,username:account.username ?? account._id,phoneNumber:account.phoneNumber,profileImage:account.profileImage});
+    const account=required(await root.accounts.findOne({_id:accountId},{projection:{ownerName:1,businessName:1,address1:1,address2:1,city:1,state:1,username:1,phoneNumber:1,profileImage:1}}),'Owner unavailable.');
+    return res.json({ownerName:account.ownerName,businessName:account.businessName,...(account.address1!==undefined&&{address1:account.address1} ),...(account.address2!==undefined&&{address2:account.address2}),...(account.city!==undefined&&{city:account.city}),...(account.state!==undefined&&{state:account.state}),username:account.username ?? account._id,phoneNumber:account.phoneNumber,profileImage:account.profileImage});
   }
   const owner=required(await root.owners.findOne({_id:'owner'}),'Owner unavailable.');
   const property=await root.settings.findOne({_id:'property'});
-  res.json({ownerName:owner.ownerName ?? '',businessName:property?.name ?? owner.businessName,username:legacyName(owner),phoneNumber:owner.phoneNumber,profileImage:owner.profileImage});
+  res.json({ownerName:owner.ownerName ?? '',businessName:property?.name ?? owner.businessName,...(owner.address1!==undefined&&{address1:owner.address1} ),...(owner.address2!==undefined&&{address2:owner.address2}),...(owner.city!==undefined&&{city:owner.city}),...(owner.state!==undefined&&{state:owner.state}),username:legacyName(owner),phoneNumber:owner.phoneNumber,profileImage:owner.profileImage});
 });
 app.put('/owner/profile',async (req,res)=>{
-  const data=z.object({ownerName:label,businessName:label,username:usernameField,phoneNumber:phoneNumber.optional(),profileImage:photo.optional()}).strict().parse(req.body);
+  const address=z.string().trim().max(150).optional();
+  const data=z.object({ownerName:label,businessName:label,address1:address,address2:address,city:address,state:address,username:usernameField,phoneNumber:phoneNumber.optional(),profileImage:photo.optional()}).strict().parse(req.body);
   const accountId=res.locals.account;
   await root.client.withSession(session=>session.withTransaction(async()=>{
     await reserveName(data.username,session,accountId,!accountId);
@@ -189,10 +269,10 @@ app.post('/owner/password',async (req,res)=>{
 app.get('/property',async (_req,res)=>{
   const [settings,owner]=await Promise.all([
     db.settings.findOne({_id:'property'},{projection:{_id:0}}),
-    res.locals.account ? root.accounts.findOne({_id:res.locals.account},{projection:{phoneNumber:1}}) :
-      root.owners.findOne({_id:'owner'},{projection:{phoneNumber:1}}),
+    res.locals.account ? root.accounts.findOne({_id:res.locals.account},{projection:{phoneNumber:1,address2:1,city:1}}) :
+      root.owners.findOne({_id:'owner'},{projection:{phoneNumber:1,address2:1,city:1}}),
   ]);
-  res.json({...settings,contact:owner?.phoneNumber ?? settings?.contact ?? ''});
+  res.json({...settings,contact:owner?.phoneNumber ?? settings?.contact ?? '',address2:owner?.address2 ?? '',city:owner?.city ?? ''});
 });
 app.put('/property',async (req,res)=>{
   const {contact,...value} = property.parse(req.body);
@@ -236,13 +316,39 @@ app.delete('/rooms',async (req,res)=>{
   if (!result.matchedCount) throw new Problem(404,'This room is no longer in the directory.');
   res.json({ok:true});
 });
+function residentStatusHistory(resident:Resident) {
+  if (resident.statusHistory?.length) return resident.statusHistory.map(period=>({...period}));
+  if (resident.moveOut && resident.moveOut<=today()) return [
+    {status:'active' as const,start:resident.moveIn,end:resident.moveOut},
+    {status:'inactive' as const,start:resident.moveOut},
+  ];
+  return [{status:'active' as const,start:resident.moveIn}];
+}
+function applyResidentStatus(resident:Resident,active:boolean) {
+  const history=residentStatusHistory(resident);
+  const current=history[history.length-1];
+  const isActive=!(resident.moveOut && resident.moveOut<=today());
+  if (active!==isActive) {
+    if (active) {
+      if (!current.end) current.end=today();
+      history.push({status:'active',start:today()});
+      delete resident.moveOut;
+    } else {
+      if (!current.end) current.end=today();
+      history.push({status:'inactive',start:today()});
+      resident.moveOut=today();
+    }
+  }
+  resident.statusHistory=history;
+}
 app.patch('/residents/:id/status', async (req,res) => {
   const {active} = z.object({active:z.boolean()}).parse(req.body);
-  const result = await db.residents.updateOne({_id:req.params.id}, active
-    ? {$unset:{moveOut:''},$inc:{revision:1}}
-    : {$set:{moveOut:today()},$inc:{revision:1}});
-  if (!result.matchedCount) throw new Problem(404,'Resident unavailable.');
-  res.json({active});
+  const result=await mutate(req.params.id,async(resident,_bills,session)=>{
+    applyResidentStatus(resident,active);
+    await db.residents.updateOne({_id:resident._id},{$set:{statusHistory:resident.statusHistory,...(resident.moveOut?{moveOut:resident.moveOut}:{})},...(!resident.moveOut?{$unset:{moveOut:''}}:{})},{session});
+    return {active,statusHistory:resident.statusHistory};
+  });
+  res.json(result);
 });
 app.get('/residents', async (req,res) => {
   const {page:number,q,status,floor,room} = pagination.extend({floor:label.optional(),room:label.optional(),q:z.string().trim().max(100).default(''),status:z.enum(['active','moved']).default('active')}).parse(req.query);
@@ -281,7 +387,7 @@ app.post('/residents', async (req,res) => {
     const standardRent = await roomRate(fields.floor,fields.room,session);
     const defaultRent=fields.defaultRent ?? standardRent;
     if(defaultRent===undefined) throw new Problem(400,'Enter rent or select a priced room.');
-    const resident:Resident = {...fields,defaultRent,_id:id,photo,revision:0,
+    const resident:Resident = {...fields,defaultRent,_id:id,photo,revision:0,statusHistory:[{status:'active',start:fields.moveIn}],
       ...(standardRent!==undefined ? {standardRent} : {}),
       ledger:advance ? [{id:randomUUID(),kind:'advance',amount:advance,date:fields.moveIn}] : []};
     await db.residents.updateOne({_id:id},{$setOnInsert:resident},{upsert:true,session});
@@ -315,7 +421,7 @@ app.put('/residents/:id', async (req,res) => {
     const standardRent = (sameRoom ? resident.standardRent : undefined) ?? await roomRate(fields.floor,fields.room,session);
     const defaultRent = fields.defaultRent ?? (sameRoom ? resident.defaultRent : standardRent);
     if(defaultRent===undefined) throw new Problem(400,'Enter rent or select a priced room.');
-    const updated:Resident = {...fields,defaultRent,...(standardRent!==undefined ? {standardRent} : {}),
+    const updated:Resident = {...fields,defaultRent,statusHistory:resident.statusHistory,...(standardRent!==undefined ? {standardRent} : {}),
       ...(resident.residentCode ? {residentCode:resident.residentCode} : {}),
       photo:photo ?? resident.photo,_id:resident._id,ledger:resident.ledger,revision:resident.revision};
     await db.residents.replaceOne({_id:resident._id},updated,{session});
@@ -325,7 +431,8 @@ app.put('/residents/:id', async (req,res) => {
 app.delete('/residents/:id', async (req,res) => {
   res.json(await mutate(req.params.id,async (resident,bills,session) => {
     if (bills.length || resident.ledger.length) {
-      await db.residents.updateOne({_id:resident._id},{$set:{moveOut:resident.moveOut && resident.moveOut <= today() ? resident.moveOut : today()}},{session});
+      applyResidentStatus(resident,false);
+      await db.residents.updateOne({_id:resident._id},{$set:{moveOut:resident.moveOut,statusHistory:resident.statusHistory}},{session});
       return {movedOut:true};
     }
     await db.residents.deleteOne({_id:resident._id},{session});
@@ -374,7 +481,7 @@ app.get('/rent', async (req,res) => {
 });
 app.put('/residents/:id/bills/:month', async (req,res) => {
   const billingMonth = month.parse(req.params.month);
-  const input = z.object({floor:label,room:label,rent:money.optional(),electricity:money,paymentMode:z.enum(['Cash','Bank','Hybrid']).optional(),payable:money.optional(),paid:money.optional(),balance:z.number().int().min(-100_000_000).max(100_000_000).optional()}).parse(req.body);
+  const input = z.object({floor:label,room:label,rent:money.optional(),electricity:money,customCharges:z.array(z.object({id:z.string().uuid(),title:label,amount:money})).optional(),payable:money.optional()}).parse(req.body);
   if (billingMonth > monthNow()) throw new Problem(400,'Select this month or an earlier month.');
   res.json(await mutate(req.params.id,async (resident,bills,session) => {
     const existing = bills.find(b=>b.month === billingMonth);
@@ -386,26 +493,53 @@ app.put('/residents/:id/bills/:month', async (req,res) => {
     const rent = input.rent ?? (sameBillRoom ? existing.rent : sameResidentRoom && hasAgreement ? resident.defaultRent : standardRent);
     if (rent===undefined) throw new Problem(400,'Enter rent or choose a room with a configured price.');
     const bill:Bill = existing ?? {_id:randomUUID(),residentId:resident._id,month:billingMonth,entries:[],floor:input.floor,room:input.room,rent,electricity:input.electricity};
-    Object.assign(bill,{floor:input.floor,room:input.room,rent,electricity:input.electricity});
+    Object.assign(bill,{floor:input.floor,room:input.room,rent,electricity:input.electricity,customCharges:input.customCharges ?? existing?.customCharges ?? []});
     if (standardRent!==undefined) bill.standardRent=standardRent;
     else delete bill.standardRent;
-    if (input.paymentMode) bill.paymentMode = input.paymentMode;
     const totals = summarize([bill])[0];
-    const payableDifference = (input.payable ?? totals.payable) - totals.payable;
-    const paidDifference = (input.paid ?? totals.collected) - totals.collected;
-    const calculated = totals.balance + payableDifference - paidDifference;
-    const edits = [
-      ['adjustment',payableDifference,'Owner edited monthly payable'],
-      ['paidEdit',paidDifference,'Owner edited monthly paid amount'],
-      ['balanceEdit',(input.balance ?? calculated)-calculated,'Owner edited monthly balance'],
-    ] as const;
-    for (const [kind,amount,note] of edits) {
-      if (amount) bill.entries.push({id:randomUUID(),date:today(),kind,amount,note});
-    }
+    const payableDifference=(input.payable ?? totals.payable)-totals.payable;
+    if(payableDifference) bill.entries.push({id:randomUUID(),kind:'adjustment',amount:payableDifference,date:today(),recordedAt:new Date().toISOString(),note:'Owner edited monthly payable'});
     if (existing) await db.bills.replaceOne({_id:bill._id},bill,{session});
     else await db.bills.insertOne(bill,{session});
     return summarize([bill])[0];
   }));
+});
+app.post('/residents/:id/bills/:month/receipt',async(req,res)=>{
+  const billingMonth=month.parse(req.params.month);
+  const workspace=res.locals.account ?? 'owner';
+  let created:Receipt;
+  try {
+    created=await db.client.withSession(session=>session.withTransaction(async()=>{
+      const existing=await root.receipts.findOne({workspace,residentId:req.params.id,month:billingMonth},{session});
+      const person=required(await db.residents.findOne({_id:req.params.id},{session}),'Resident unavailable.');
+      const bill=required(await db.bills.findOne({residentId:person._id,month:billingMonth},{session}),'Add the monthly rent entry before generating a receipt.');
+      const summary=summarize([bill])[0];
+      const [account,legacyOwner,property]=await Promise.all([
+        res.locals.account ? root.accounts.findOne({_id:res.locals.account},{session}) : null,
+        res.locals.account ? null : root.owners.findOne({_id:'owner'},{session}),
+        db.settings.findOne({_id:'property'},{session}),
+      ]);
+      const counter=existing ? null : await root.counters.findOneAndUpdate({_id:'receiptInvoice'},{$inc:{value:1}},{session,upsert:true,returnDocument:'after'});
+      const id=existing?existing._id:randomBytes(24).toString('hex');
+      const businessName=account?.businessName ?? property?.name ?? legacyOwner?.businessName ?? 'PgPos';
+      const origin=process.env.VERCEL ? `https://${req.get('host')}` : `${req.protocol}://${req.get('host')}`;
+      const receipt:Receipt={_id:id,workspace,residentId:person._id,month:billingMonth,invoiceNumber:existing?.invoiceNumber ?? 'PGP-'+String(counter!.value).padStart(6,'0'),issuedAt:existing?.issuedAt ?? new Date().toISOString(),shareUrl:existing?.shareUrl ?? `${origin}/api/receipt/${id}`,
+        business:{ownerName:account?.ownerName ?? legacyOwner?.ownerName,businessName,address1:account?.address1 ?? legacyOwner?.address1,address2:account?.address2 ?? legacyOwner?.address2,city:account?.city ?? legacyOwner?.city,state:account?.state ?? legacyOwner?.state,phoneNumber:account?.phoneNumber ?? legacyOwner?.phoneNumber ?? property?.contact,profileImage:account?.profileImage ?? legacyOwner?.profileImage},
+        resident:{residentCode:person.residentCode,name:person.name,phone:person.phone,room:person.room,floor:person.floor},
+        bill:{rent:bill.rent,electricity:bill.electricity,customCharges:(bill.customCharges ?? []).map(({title,amount})=>({title,amount})),payable:summary.payable,collected:summary.collected,advanceApplied:summary.advanceApplied,balance:summary.balance,status:summary.status,
+          entries:bill.entries.filter(entry=>['payment','paidEdit','reversal'].includes(entry.kind)).map(({id,kind,amount,date,method})=>({id,kind,amount,date,method}))}};
+      if(existing) await root.receipts.replaceOne({_id:existing._id},receipt,{session});
+      else await root.receipts.insertOne(receipt,{session});
+      return receipt;
+    }));
+  } catch(error) {
+    if (!(error instanceof MongoServerError && error.code===11000)) throw error;
+    created=required(await root.receipts.findOne({workspace,residentId:req.params.id,month:billingMonth}),'Could not generate this receipt.');
+  }
+  res.status(201).json(created);
+});
+app.get('/receipts/:id',async(req,res)=>{
+  res.json(required(await root.receipts.findOne({_id:req.params.id,workspace:res.locals.account ?? 'owner'}),'Receipt unavailable.'));
 });
 app.delete('/residents/:id/bills/:month',async (req,res) => {
   const billingMonth = month.parse(req.params.month);
@@ -416,12 +550,33 @@ app.delete('/residents/:id/bills/:month',async (req,res) => {
     return {ok:true};
   }));
 });
+const paymentMethod = z.enum(['Cash','Bank','Hybrid','UPI','Bank transfer','Other']);
 const entryInput = z.discriminatedUnion('kind',[
-  z.object({kind:z.literal('payment'),amount:money.min(1),date,method:z.enum(['Cash','UPI','Bank transfer','Other']),note:note.optional()}),
+  z.object({kind:z.literal('payment'),amount:money.min(1),date,method:paymentMethod,note:note.optional()}),
   z.object({kind:z.literal('reversal'),reverses:z.string().uuid(),note:reason}),
   z.object({kind:z.literal('apply'),amount:money.min(1),note:note.optional()}),
   z.object({kind:z.literal('adjustment'),amount:z.number().int().min(-100_000_000).max(100_000_000).refine(n=>n !== 0),note:reason}),
 ]);
+app.patch('/residents/:id/bills/:month/entries/:entryId',async(req,res)=>{
+  const input=z.object({amount:money.min(1),date,method:paymentMethod}).strict().parse(req.body);
+  if(input.date>today())throw new Problem(400,'Payment date cannot be in the future.');
+  res.json(await mutate(req.params.id,async(_resident,bills,session)=>{
+    const bill=required(bills.find(b=>b.month===month.parse(req.params.month)),'Rent entry unavailable.');
+    const entry=required(bill.entries.find(e=>e.id===req.params.entryId && e.kind==='payment'),'Payment entry unavailable.');
+    Object.assign(entry,input,{recordedAt:new Date().toISOString()});
+    await db.bills.replaceOne({_id:bill._id},bill,{session});
+    return entry;
+  }));
+});
+app.delete('/residents/:id/bills/:month/entries/:entryId',async(req,res)=>{
+  res.json(await mutate(req.params.id,async(_resident,bills,session)=>{
+    const bill=required(bills.find(b=>b.month===month.parse(req.params.month)),'Rent entry unavailable.');
+    const payment=required(bill.entries.find(e=>e.id===req.params.entryId && e.kind==='payment'),'Payment entry unavailable.');
+    bill.entries=bill.entries.filter(e=>e.id!==payment.id && e.reverses!==payment.id);
+    await db.bills.replaceOne({_id:bill._id},bill,{session});
+    return {ok:true};
+  }));
+});
 app.post('/residents/:id/bills/:month/entries', async (req,res) => {
   const billingMonth = month.parse(req.params.month);
   const key = z.string().uuid().parse(req.body.key);
@@ -450,6 +605,7 @@ app.post('/residents/:id/bills/:month/entries', async (req,res) => {
       }
       entry = {date:today(),...input,id:key};
     }
+    entry.recordedAt=new Date().toISOString();
     await db.bills.updateOne({_id:bill._id},{$push:{entries:entry}},{session});
     return entry;
   }));
@@ -486,8 +642,8 @@ app.get('/me/payments',async (req,res)=>{
   const selected=req.query.month===undefined ? undefined : month.parse(req.query.month);
   const bills=selected && (selected<joiningMonth || selected>monthNow()) ? [] :
     await db.bills.find({residentId:id,month:selected ?? {$gte:joiningMonth}}).toArray();
-  const items=summarize(bills).reverse().map(({month,payable,collected,balance,advanceApplied,paymentMode})=>
-    ({month,payable,collected,balance,advanceApplied,paymentMode}));
+  const items=summarize(bills).reverse().map(({month,payable,collected,balance,advanceApplied,entries})=>
+    ({month,payable,collected,balance,advanceApplied,entries:entries.filter(e=>['payment','paidEdit','reversal'].includes(e.kind)).map(({id,kind,amount,date,method,recordedAt})=>({id,kind,amount,date,method,recordedAt}))}));
   res.json(selected ? {joiningMonth,bill:items[0] ?? null} : items);
 });
 app.get('/meal-headcount',async (req,res)=>{
@@ -559,6 +715,11 @@ app.put('/foods/:id',async (req,res)=>{
   required(await db.mealPhotos.findOne({_id:food.photoId},{projection:{_id:1}}),'Choose an available photo.');
   await db.foods.updateOne({_id:id},{$set:food},{upsert:true});
   res.json({_id:id,...food});
+});
+app.delete('/foods/:id',async(req,res)=>{
+  const id=z.string().uuid().parse(req.params.id);
+  await db.foods.deleteOne({_id:id});
+  res.json({ok:true});
 });
 app.post('/meal-photos',async (req,res)=>{
   const image = photo.parse(req.body.image);
@@ -653,7 +814,23 @@ app.get('/weekly', async (req,res) => {
   const day = date.parse(req.query.date ?? today());
   const version = await db.menus.find({_id:{$lte:day}}).sort({_id:-1}).limit(1).next();
   const scheduled = await db.menus.find({_id:{$gt:today()}},{projection:{_id:1}}).sort({_id:1}).toArray();
-  res.json({effective:version?._id,details:version?.details,scheduled:scheduled.map(v=>v._id),week:version?.week ?? Array.from({length:7},()=>({breakfast:null,lunch:null,dinner:null}))});
+  const week=(version?.week ?? Array.from({length:7},()=>({breakfast:null,lunch:null,dinner:null}))).map(row=>({...row}));
+  const details:Partial<Record<keyof Menu,{type?:string;photoId?:string;foodId?:string}>>[]=(version?.details ?? Array.from({length:7},()=>({}))).map(row=>({...row}));
+  const foodIds=details.flatMap(row=>Object.values(row).flatMap(info=>info?.foodId ? [info.foodId] : []));
+  const foods=await db.foods.find({_id:{$in:foodIds}}).toArray();
+  for (const [index,row] of details.entries()) {
+    for (const meal of ['breakfast','lunch','dinner'] as const) {
+      const info=row[meal];
+      if (!info?.foodId) continue;
+      const food=foods.find(item=>item._id===info.foodId);
+      if (food) week[index][meal]=food.text;
+      else {
+        week[index][meal]=null;
+        delete row[meal];
+      }
+    }
+  }
+  res.json({effective:version?._id,details,scheduled:scheduled.map(v=>v._id),week});
 });
 app.put('/weekly/:date', async (req,res) => {
   const day = date.parse(req.params.date);

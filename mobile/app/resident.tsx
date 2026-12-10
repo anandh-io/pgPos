@@ -4,9 +4,7 @@ import {RoomRate} from '../src/RoomRate';
 import {useRef,useState} from 'react';
 import {ResidentPhoto} from '../src/ResidentPhoto';
 import {Ionicons} from '@expo/vector-icons';
-import {BillEditor} from '../src/BillEditor';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {KeyboardAvoidingView,Linking,Modal,Platform,Pressable,ScrollView,Text,View} from 'react-native';
+import {Linking,Platform,Pressable,Text,View} from 'react-native';
 import {router,useLocalSearchParams} from 'expo-router';
 import {randomUUID} from '../src/uuid';
 import {useResource,useSession} from '../src/api';
@@ -39,11 +37,7 @@ function MoneyLine({label,amount}:{label:string;amount:number}) {
     <Text style={[styles.emphasis,{fontVariant:['tabular-nums']}]}>{rupees(amount)}</Text>
   </View>;
 }
-
 function ResidentDetail({person,onRefresh,initialMonth,openRent}:{openRent:boolean;initialMonth:string;person:Detail;onRefresh:()=>void}) {
-  const insets = useSafeAreaInsets();
-  const [sheet,setSheet] = useState<'view'|'edit'|null>(()=>openRent ? (person.bills.some(b=>b.month===initialMonth) ? 'view' : 'edit') : null);
-  const [rentMessage,setRentMessage] = useState('');
   const [month,setMonth] = useState(initialMonth);
   const [callError,setCallError] = useState('');
   const [expanded,setExpanded] = useState(false);
@@ -51,9 +45,15 @@ function ResidentDetail({person,onRefresh,initialMonth,openRent}:{openRent:boole
   const [refund,setRefund] = useState(false);
   const {call} = useSession();
   const save = useSave();
+  const receiptSave=useSave();
   const id = person._id;
   const moved = Boolean(person.moveOut && person.moveOut <= today());
-  const canAdd = month >= person.moveIn.slice(0,7) && (!person.moveOut || month <= person.moveOut.slice(0,7));
+  const canAdd = month >= person.moveIn.slice(0,7) && month <= monthNow();
+  const statusHistory=person.statusHistory?.length ? person.statusHistory : person.moveOut && person.moveOut<=today() ? [
+    {status:'active' as const,start:person.moveIn,end:person.moveOut},
+    {status:'inactive' as const,start:person.moveOut},
+  ] : [{status:'active' as const,start:person.moveIn}];
+  const currentStatusPeriod=statusHistory[statusHistory.length-1];
   const details = [
     ['Login password (DDMMYYYY)',person.moveIn.split('-').reverse().join('')],
     ['Permanent address',person.address],['Aadhaar',person.aadhaarLast4 ? 'Ending in '+person.aadhaarLast4 : undefined],
@@ -68,7 +68,7 @@ function ResidentDetail({person,onRefresh,initialMonth,openRent}:{openRent:boole
         <View style={{flex:1,gap:4}}>
           <Text style={styles.h2}>{person.name}</Text>
           <Text style={styles.emphasis}>Room {person.room} · Floor {person.floor}</Text>
-          <Text style={styles.muted}>{moved ? 'Inactive' : 'Active'}{person.bed ? ' · Bed '+person.bed : ''}</Text>
+          <Text style={styles.muted}>{moved ? 'Inactive since ' : 'Active since '}{dateLabel(currentStatusPeriod.start)}{person.bed ? ' · Bed '+person.bed : ''}</Text>
         </View>
       </View>
       <ResidentLoginId value={person.loginUsername ?? person.residentCode}/>
@@ -94,6 +94,10 @@ function ResidentDetail({person,onRefresh,initialMonth,openRent}:{openRent:boole
       <SaveState {...save}/>
       {expanded && <>
       {details.filter(([,value])=>Boolean(value)).map(([label,value])=><View key={label} style={styles.detailRow}><Text style={styles.muted}>{label}</Text><Text selectable style={styles.value}>{value}</Text></View>)}
+      <View style={styles.detailRow}>
+        <Text style={styles.emphasis}>Status history</Text>
+        {statusHistory.map((period,index)=><Text key={index} style={styles.value}>{period.status==='active'?'Active':'Inactive'} · {dateLabel(period.start)}{period.end?' – '+dateLabel(period.end):' · current'}</Text>)}
+      </View>
       <Button confirm={person.name+' will be marked '+(moved ? 'active.' : 'inactive.')} title={moved ? 'Set active' : 'Set inactive'} kind={moved ? 'activate' : 'deactivate'} disabled={save.saving}
         onPress={()=>void save.run(async()=>{await call('/residents/'+id+'/status','PATCH',{active:moved});onRefresh();},'Status updated')}/>
       <View style={styles.divider}/>
@@ -124,32 +128,19 @@ function ResidentDetail({person,onRefresh,initialMonth,openRent}:{openRent:boole
           <RentBalance amount={selectedBill.balance}/>
         </View>
       </> : <Text style={styles.muted}>No rent record for this month.</Text>}
-      <Button title={selectedBill ? 'Manage' : 'Add entry'} icon={selectedBill ? 'options-outline' : 'add'} disabled={!selectedBill && !canAdd}
-        onPress={()=>{setRentMessage('');setSheet(selectedBill ? 'view' : 'edit');}}/>
+      {selectedBill ? <View style={{flexDirection:'row',gap:10}}>
+        <View style={{flex:1}}><Button kind="secondary" title="Manage" icon="options-outline" onPress={()=>router.push({pathname:'/rent-management',params:{id,month}})}/></View>
+        <View style={{flex:1}}><Button title="Receipt" icon="receipt-outline" confirm={`Update the ${monthLabel(month)} receipt with the latest rent and payment details? Its invoice number will stay the same.`} disabled={receiptSave.saving} onPress={()=>void receiptSave.run(async()=>{
+          const receipt=await call<{_id:string}>('/residents/'+id+'/bills/'+month+'/receipt','POST',{});
+          router.push({pathname:'/receipt',params:{id:receipt._id}});
+        },'Receipt ready')}/></View>
+      </View> : <Button title="Add rent" icon="add" disabled={!canAdd}
+        onPress={()=>router.push({pathname:'/rent-management',params:{id,month}})}/>}
+      <SaveState {...receiptSave}/>
       {!selectedBill && !canAdd && <Text style={styles.muted}>Choose a month during this resident’s stay.</Text>}
-      {!!rentMessage && <Text accessibilityLiveRegion="polite" style={styles.muted}>{rentMessage}</Text>}
     </View>
-    <MonthPicker value={month} onChange={value=>{setRentMessage('');setMonth(value);}}/>
-    {sheet && <Modal transparent animationType="slide" visible onRequestClose={()=>setSheet(null)}>
-      <KeyboardAvoidingView behavior={Platform.OS==='ios' ? 'padding' : undefined} style={{flex:1,backgroundColor:'#0005',justifyContent:'flex-end'}}>
-        <Pressable accessible={false} style={styles.fill} onPress={()=>setSheet(null)}/>
-        <View accessibilityViewIsModal style={{width:'100%',maxWidth:540,maxHeight:'90%',alignSelf:'center',backgroundColor:c.white,
-          borderTopLeftRadius:26,borderTopRightRadius:26,paddingTop:10,paddingBottom:Math.max(16,insets.bottom)}}>
-          <View style={{width:38,height:4,borderRadius:2,backgroundColor:c.line,alignSelf:'center'}}/>
-          <View style={[styles.spread,{paddingHorizontal:20,paddingVertical:14}]}>
-            <View style={styles.fill}><Text style={styles.h2}>{selectedBill ? 'Manage rent' : 'Add rent entry'}</Text>
-              <Text style={styles.muted}>{person.name} · {monthLabel(month)}</Text></View>
-            {sheet==='view' && <Button title="Edit" kind="secondary" icon="create-outline" onPress={()=>setSheet('edit')}/>}
-            <IconButton icon="close" label="Close rent entry" onPress={()=>setSheet(null)}/>
-          </View>
-          <ScrollView keyboardShouldPersistTaps="handled" style={{flexShrink:1}} contentContainerStyle={{paddingHorizontal:20,paddingBottom:12,gap:12}}>
-            <BillEditor person={person} bill={selectedBill} path={'/residents/'+id+'/bills/'+month} embedded readOnly={sheet==='view'}
-              onSaved={()=>{setSheet(null);setRentMessage('Rent entry saved');onRefresh();}}/>
+    <MonthPicker value={month} onChange={setMonth}/>
 
-          </ScrollView>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>}
   </>;
 }
 export default function Resident() {
