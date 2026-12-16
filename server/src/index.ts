@@ -1,3 +1,5 @@
+import {existsSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import express, {type Request, type Response, type NextFunction} from 'express';
 import {randomBytes, randomUUID} from 'node:crypto';
 import {MongoServerError,type ClientSession, type Filter} from 'mongodb';
@@ -961,5 +963,19 @@ export default app;
 
 if (!process.env.VERCEL) {
   const port = Number(process.env.PORT ?? 4000);
-  app.listen(port,'0.0.0.0',()=>console.log('Innosify PgPos API listening on port',port));
+  const site = express();
+  site.disable('x-powered-by');
+  site.use('/api', app);
+  const webRoot = fileURLToPath(new URL('../../mobile/dist/', import.meta.url));
+  if (existsSync(webRoot + 'index.html')) {
+    site.use(express.static(webRoot, {index:false}));
+    // Browser navigation can share paths such as /rooms with the native API.
+    site.get('/{*path}', (req,res,next) => {
+      if (req.path === '/health' || req.path.startsWith('/receipt/') ||
+          (req.path !== '/' && !req.get('accept')?.includes('text/html'))) return next();
+      res.sendFile(webRoot + 'index.html');
+    });
+  }
+  site.use(app);
+  site.listen(port,'0.0.0.0',()=>console.log('Innosify PgPos API listening on port',port));
 }

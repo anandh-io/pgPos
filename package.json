@@ -1,0 +1,8 @@
+{
+  "name": "pgpos",
+  "private": true,
+  "scripts": {
+    "build": "npm --prefix server ci --include=dev && npm --prefix server run build && npm --prefix mobile ci --include=dev && npm --prefix mobile run build:web",
+    "start": "node server/dist/index.js"
+  }
+}

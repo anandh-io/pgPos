@@ -1,14 +1,15 @@
 const {getDefaultConfig} = require('expo/metro-config');
-const http = require('node:http');
+const https = require('node:https');
+const {origin} = require('./api-origin.json');
 const config = getDefaultConfig(__dirname);
 const enhance = config.server.enhanceMiddleware;
 config.server.enhanceMiddleware = (middleware, server) => {
   const next = enhance ? enhance(middleware, server) : middleware;
   return (req, res, done) => {
     if (!req.url.startsWith('/api/')) return next(req, res, done);
-    const upstream = http.request({
-      hostname: '127.0.0.1', port: 4000, path: req.url.slice(4),
-      method: req.method, headers: req.headers,
+    const upstream = https.request(origin, {
+      path: req.url.slice(4),
+      method: req.method, headers: {...req.headers, host: new URL(origin).host},
     }, response => {
       res.writeHead(response.statusCode, response.headers);
       response.pipe(res);

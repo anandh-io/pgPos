@@ -7,6 +7,7 @@
     "description": "PgPos by Innosify helps PG owners and residents manage rooms, rent, and meals.",
     "primaryColor": "#173d35",
     "web": {
+      "output": "single",
       "name": "PgPos by Innosify",
       "shortName": "PgPos",
       "description": "PgPos by Innosify helps PG owners and residents manage rooms, rent, and meals.",

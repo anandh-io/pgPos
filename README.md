@@ -56,16 +56,15 @@ From the workspace root, in another terminal:
 ```bash
 cd mobile
 npm ci
-cp .env.example .env
 ```
 
-Set `EXPO_PUBLIC_API_URL` to the computer’s LAN IP, for example `http://192.168.1.10:4000`. Put the phone and computer on the same Wi-Fi network and check that the phone can open the API’s `/health` URL. Allow ports 4000 and 8081 through the development computer’s firewall if needed. Android Emulator can use `http://10.0.2.2:4000`. An iOS simulator on the API host can use `http://127.0.0.1:4000`.
+The frontend uses `https://pgpos.onrender.com` for all API calls, including development. Use a separate test account when testing changes.
 
 ```bash
 npm start -- --lan
 ```
 
-Scan the Expo QR code with the matching Expo Go app or use `npm run android` / `npm run ios` to open a configured simulator. Restart Expo after changing `mobile/.env`. The API address is bundled with the app. Keep credentials and tokens out of mobile environment variables.
+Scan the Expo QR code with the matching Expo Go app or use `npm run android` / `npm run ios` to open a configured simulator. The API address is bundled with the app. Keep credentials and tokens out of mobile environment variables.
 
 ## Optional fictional demo
 
@@ -101,10 +100,20 @@ From the workspace root:
 
 The integration suite requires the local replica set. It creates and cleans up a fresh test database, and starts an API on port 4197. Set `TEST_PORT` if that port is occupied. Running `npm test` without `TEST_MONGODB_URI` runs the domain tests alone.
 
-## Deploy the API on Render
+## Run the website and mobile app
+
+From `mobile`, run `npm run web` for browser development or `npm start` for Expo Go. Both use the live Render API during development. Run `npm run build:web` to export the website to `mobile/dist`. APK builds still use EAS.
+
+## Deploy the website and API together on Render
+
+For the existing pgpos service, push the changes and edit its settings. Clear **Root Directory** so Render can read both folders. Set **Build Command** to `npm run build` and **Start Command** to `npm start`. Keep the existing MongoDB settings and `/health` check. Redeploy the latest commit. Do not create another service for the existing deployment.
+
+Open `https://pgpos.onrender.com/` and test login and a page refresh. The server handles web requests under `/api` and keeps the original API routes for mobile clients. Both `/health` and `/api/health` should return JSON.
+
+### New Render installations
 
 1. Push the repository with `render.yaml` at the root. In the [Render dashboard](https://dashboard.render.com/), choose **New → Blueprint** and connect the repository. The Blueprint uses the free plan, which can delay the first request after inactivity.
 2. Enter the existing production `MONGODB_URI` and `MONGODB_DB` when prompted. Use a replica set such as MongoDB Atlas for transactions. Allow the service’s outbound IP ranges in Atlas Network Access. Keep credentials in Render. Leave `VERCEL` unset and let Render supply `PORT`.
 3. Open the assigned HTTPS URL with `/health` appended and confirm it returns `{"ok":true}`. Test sign-in with an existing account before switching clients. Do not seed the production database.
-4. In the Expo project’s **preview** environment, set `EXPO_PUBLIC_API_URL` to the assigned HTTPS origin without `/api` or `/health`. From `mobile`, run `eas build --platform android --profile preview`. Set the same variable in `mobile/.env` for local native testing against Render.
-5. Keep Vercel available for older installed builds until users upgrade. Web clients use relative `/api` requests, so update any deployed web proxy to forward those requests to Render with the prefix stripped.
+4. Rebuild the Android app from `mobile` with `eas build --platform android --profile preview`. The shared API origin is in `mobile/api-origin.json`.
+5. Keep Vercel available for older installed builds until users upgrade. Metro forwards development web requests to the shared API origin.

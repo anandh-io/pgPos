@@ -3,7 +3,9 @@ import {createContext, useCallback, useContext, useEffect, useState, type ReactN
 import * as SecureStore from './sessionStore';
 import {useFocusEffect} from 'expo-router';
 
-export const apiUrl = Platform.OS === "web" ? "/api" : (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/,'');
+import {origin} from '../api-origin.json';
+
+export const apiUrl = Platform.OS === 'web' ? '/api' : origin;
 const sessionKey = 'com.innosify.pgpos.session';
 async function readSession() {
   const current=await SecureStore.getItemAsync(sessionKey);
@@ -25,7 +27,6 @@ export const useSession = () => {
   return value;
 };
 async function request<T>(path:string, method:string, data?:unknown, token?:string|null):Promise<T> {
-  if (!apiUrl) throw new Error('Set EXPO_PUBLIC_API_URL in mobile/.env.');
   let response:Response;
   try {
     response = await fetch(apiUrl + path,{method,headers:{'Content-Type':'application/json',...(token ? {Authorization:'Bearer ' + token} : {})},body:data === undefined ? undefined : JSON.stringify(data)});

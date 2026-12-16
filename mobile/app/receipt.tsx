@@ -1,5 +1,5 @@
 import {useCallback} from 'react';
-import {Platform,Text,View} from 'react-native';
+import {Text,View} from 'react-native';
 import {useLocalSearchParams} from 'expo-router';
 import * as Print from 'expo-print';
 import {ReceiptViewer} from '../src/ReceiptViewer';
@@ -9,7 +9,7 @@ import {SaveState,Screen,layout,styles,useSave} from '../src/ui';
 export default function ReceiptPreview() {
   const {id}=useLocalSearchParams<{id:string}>();
   const download=useSave();
-  const uri=Platform.OS==='web' ? '/api/receipt/'+id : apiUrl+'/receipt/'+id;
+  const uri=apiUrl+'/receipt/'+id;
   const savePdf=useCallback(()=>void download.run(async()=>{
     const response=await fetch(uri);
     if(!response.ok) throw new Error('Could not load the receipt template.');
