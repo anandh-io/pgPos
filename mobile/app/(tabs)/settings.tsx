@@ -4,7 +4,7 @@ import {useSession} from '../../src/api';
 import {Button,Row,SaveState,Screen,styles,useSave} from '../../src/ui';
 
 export default function Settings() {
-  const {signOut}=useSession();
+  const {signOut,startTour}=useSession();
   const logout=useSave();
   return <Screen title="Settings" back>
     <View style={styles.fieldGroup}><Text accessibilityRole="header" style={styles.h2}>Property</Text>
@@ -20,6 +20,7 @@ export default function Settings() {
     <View style={styles.fieldGroup}><Text accessibilityRole="header" style={styles.h2}>Account</Text>
       <Row title="Owner profile" icon="person-outline" onPress={()=>router.push('/owner-profile')}/>
       <Row title="Notifications" icon="notifications-outline" onPress={()=>router.push('/notifications')}/>
+      <Row title="Replay tour" icon="play-circle-outline" onPress={startTour}/>
     </View>
     <SaveState {...logout}/>
     <Button title="Log out" icon="log-out-outline" kind="secondary" confirm="End this owner session?" disabled={logout.saving} onPress={()=>void logout.run(signOut,'')}/>

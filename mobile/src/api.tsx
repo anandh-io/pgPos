@@ -20,7 +20,7 @@ async function readSession() {
 }
 type Role = 'owner'|'resident';
 type Call = <T>(path:string, method?:string, data?:unknown) => Promise<T>;
-const Session = createContext<{firstLogin:boolean;finishTour:()=>void;role:Role;token:string|null; ready:boolean; call:Call; signIn:(phoneNumber:string,password:string)=>Promise<void>; signOut:()=>Promise<void>} | null>(null);
+const Session = createContext<{firstLogin:boolean;startTour:()=>void;finishTour:()=>void;role:Role;token:string|null; ready:boolean; call:Call; signIn:(phoneNumber:string,password:string)=>Promise<void>; signOut:()=>Promise<void>} | null>(null);
 export const useSession = () => {
   const value = useContext(Session);
   if (!value) throw new Error('Session provider missing.');
@@ -72,7 +72,7 @@ export function SessionProvider({children}:{children:ReactNode}) {
     await call('/logout','POST');
     await clear();
   }
-  return <Session.Provider value={{role,token,ready,call,signIn,signOut,firstLogin,finishTour:()=>setFirstLogin(false)}}>{children}</Session.Provider>;
+  return <Session.Provider value={{role,token,ready,call,signIn,signOut,firstLogin,startTour:()=>setFirstLogin(true),finishTour:()=>setFirstLogin(false)}}>{children}</Session.Provider>;
 }
 export const errorMessage = (error:unknown) => error instanceof Error ? error.message : 'Something went wrong. Try again.';
 export function useResource<T>(path:string) {

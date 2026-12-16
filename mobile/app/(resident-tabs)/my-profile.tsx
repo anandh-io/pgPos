@@ -1,10 +1,11 @@
 import {Image,Text,View} from 'react-native';
-import {useResource} from '../../src/api';
+import {useResource,useSession} from '../../src/api';
 import {ResidentLoginId} from '../../src/ResidentLoginId';
 import type {Person} from '../../src/types';
-import {Screen,Status,dateLabel,rupees,styles} from '../../src/ui';
+import {Row,Screen,Status,dateLabel,rupees,styles} from '../../src/ui';
 
 export default function MyProfile() {
+  const {startTour}=useSession();
   const result=useResource<Person & {photo?:string}>('/me/profile');
   const person=result.data;
   return <Screen back title="My profile"><Status kind="myProfile" {...result}/>
@@ -22,5 +23,6 @@ export default function MyProfile() {
         <Text selectable style={styles.value}>{value}</Text>
       </View> : null)}
     </View>}
+    <Row title="Replay tour" icon="play-circle-outline" onPress={startTour}/>
   </Screen>;
 }

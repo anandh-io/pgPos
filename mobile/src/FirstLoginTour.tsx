@@ -1,77 +1,98 @@
 import {useState} from 'react';
-import {Linking,Modal,Pressable,ScrollView,StyleSheet,Text,View} from 'react-native';
+import {Image,Linking,Modal,Pressable,ScrollView,StyleSheet,Text,useWindowDimensions,View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {Ionicons} from '@expo/vector-icons';
 import {useSession} from './api';
-import {BrandIcon,Button,boldFont,c,styles} from './ui';
+import {BrandIcon,IconButton,boldFont,c,styles} from './ui';
+import {MealPreview,PeoplePreview,RentPreview,SkipPreview} from './TourPreview';
 
-type Card={icon:keyof typeof Ionicons.glyphMap;title:string;copy:string};
-const features:Record<'owner'|'resident',Card[]>={
+const room=require('../assets/tour/room.jpg');
+const rent=require('../assets/tour/rent.jpg');
+const tiffin=require('../assets/tour/tiffin.jpg');
+const features={
   owner:[
-    {icon:'people-outline',title:'Manage your residents',copy:'Open People to add a resident, assign a room and keep contact details together.'},
-    {icon:'wallet-outline',title:'Track rent and payments',copy:'Open Rent to see who has paid, record a payment or share a receipt.'},
-    {icon:'restaurant-outline',title:'Plan the next meal',copy:'Check Kitchen headcount on Home to see how many residents to cook for and who’s skipping.'},
+    {photo:room,title:'Room by room',copy:'Tap a name to see the resident’s room and rent.',preview:<PeoplePreview/>},
+    {photo:rent,title:'Rent at a glance',copy:'Compare monthly collections and see what’s due.',preview:<RentPreview/>},
+    {photo:require('../assets/tour/breakfast.jpg'),title:'Meal headcount',copy:'Switch meals to see how many residents to cook for.',preview:<MealPreview kitchen/>},
   ],
   resident:[
-    {icon:'calendar-outline',title:'See what’s cooking',copy:'Check today’s meals on Home or open Weekly menu to plan ahead.'},
-    {icon:'restaurant-outline',title:'Skipping a meal?',copy:'Let the kitchen know before the cutoff. You can change your request while it’s still open.'},
-    {icon:'wallet-outline',title:'Check your rent',copy:'Open My payments to review monthly charges, payments and the balance you owe.'},
+    {photo:tiffin,title:'Today’s menu',copy:'Browse meals and serving times on Home.',preview:<MealPreview/>},
+    {photo:require('../assets/meal.jpg'),title:'Eating out?',copy:'Skip or rejoin a meal up to four hours before service.',preview:<SkipPreview/>},
+    {photo:rent,title:'Your rent',copy:'Compare payments and balances by month.',preview:<RentPreview resident/>},
   ],
 };
-const about:Card={icon:'code-slash-outline',title:'Built by Innosify',copy:'We build software that helps businesses manage everyday work. We built PgPos as a free, open-source app for PG owners and residents.'};
 
 export function FirstLoginTour() {
   const {role,finishTour}=useSession();
+  const {width,height,fontScale}=useWindowDimensions();
+  const wide=width>=820 && fontScale<=1.3;
   const [step,setStep]=useState(0);
   const [failed,setFailed]=useState(false);
-  const cards=[...features[role],about];
+  const cards=features[role];
   const card=cards[step];
   const last=step===cards.length-1;
   const back=()=>setStep(i=>Math.max(0,i-1));
+  const photoHeight=wide ? Math.max(430,Math.min(540,height-210)) : Math.max(176,Math.min(300,height*.33));
   return <Modal visible animationType="fade" onRequestClose={step ? back : finishTour}>
-    <SafeAreaView style={tour.page}>
-      <View style={[styles.frame,tour.inner]}>
+    <SafeAreaView style={styles.page}>
+      <View style={[tour.frame,wide && tour.wide]}>
         <View style={styles.spread}>
           <View style={styles.row}><BrandIcon/><Text style={styles.navigationTitle}>PgPos</Text></View>
-          {!last && <Pressable accessibilityRole="button" hitSlop={8} onPress={finishTour} style={tour.skip}>
+          {last ? <Pressable accessibilityRole="link" style={tour.credit}
+            onPress={()=>Linking.openURL('https://innosify.com').catch(()=>setFailed(true))}>
+            <Text style={styles.muted}>{failed ? 'Visit innosify.com' : 'Built by Innosify'}</Text>
+            <Ionicons name="open-outline" size={15} color={c.muted}/>
+          </Pressable> : <Pressable accessibilityRole="button" hitSlop={8} onPress={finishTour} style={tour.skip}>
             <Text style={styles.muted}>Skip tour</Text>
           </Pressable>}
         </View>
         <ScrollView key={step} contentContainerStyle={tour.center}>
-          <View style={tour.card}>
-            <View style={tour.art}>
-              <View style={tour.disc}><Ionicons name={card.icon} size={54} color="#20483d"/></View>
+          <View style={[tour.content,wide && tour.columns]}>
+            <View style={wide && styles.fill}>
+              <Image accessible={false} source={card.photo} resizeMode="cover" style={[tour.photo,{height:photoHeight}]}/>
+              <View style={[tour.panel,wide && tour.floating]}>{card.preview}</View>
             </View>
-            <View style={tour.copy}>
-              <Text style={styles.muted}>{last ? 'About Innosify' : role==='owner' ? 'For owners' : 'For residents'} · {step+1} of {cards.length}</Text>
-              <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={tour.title}>{card.title}</Text>
-              <Text style={styles.value}>{card.copy}</Text>
-              {last && <Button kind="secondary" icon="open-outline" title="Contact Innosify"
-                onPress={()=>Linking.openURL('https://innosify.com').catch(()=>setFailed(true))}/>}
-              {last && failed && <Text selectable accessibilityRole="alert" style={styles.muted}>Open innosify.com in your browser.</Text>}
+            <View style={[tour.copy,wide && styles.fill]}>
+              <View style={styles.row}>
+                {cards.map((item,i)=><View key={item.title} style={[tour.segment,i<=step && tour.active]}/>)}
+                <Text style={tour.step}>Preview · {step+1} of {cards.length}</Text>
+              </View>
+              <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={[tour.title,wide && tour.large]}>{card.title}</Text>
+              <Text style={tour.body}>{card.copy}</Text>
+              <View style={tour.nav}>
+                {step>0 && <IconButton label="Back" icon="arrow-back" onPress={back}/>}
+                <Pressable accessibilityRole="button" accessibilityLabel={last ? 'Get started' : 'Next'}
+                  onPress={last ? finishTour : ()=>setStep(step+1)} style={({pressed})=>[tour.next,pressed && {opacity:.8}]}>
+                  <Text style={[styles.emphasis,{color:'#fff'}]}>{last ? 'Get started' : 'Next'}</Text>
+                  <Ionicons name="arrow-forward" size={19} color="#fff"/>
+                </Pressable>
+              </View>
             </View>
           </View>
         </ScrollView>
-        <View style={tour.progress}>{cards.map((item,i)=><View key={item.title} style={[tour.dot,i===step && tour.current]}/>)}</View>
-        <View style={styles.row}>
-          {step>0 && <Button title="Back" kind="secondary" onPress={back}/>}
-          <View style={styles.fill}><Button title={last ? 'Get started' : 'Next'} onPress={last ? finishTour : ()=>setStep(step+1)}/></View>
-        </View>
       </View>
     </SafeAreaView>
   </Modal>;
 }
 const tour=StyleSheet.create({
-  page:{flex:1,backgroundColor:c.paper},
-  inner:{flex:1,paddingHorizontal:22,paddingVertical:16,gap:16},
+  frame:{...styles.frame,flex:1,paddingHorizontal:20,paddingTop:12},
+  wide:{maxWidth:1040,paddingHorizontal:36,paddingTop:24},
   skip:{minHeight:44,justifyContent:'center'},
-  center:{flexGrow:1,justifyContent:'center',paddingVertical:8},
-  card:{borderRadius:26,overflow:'hidden',backgroundColor:'#fff',borderWidth:1,borderColor:c.line},
-  art:{height:180,alignItems:'center',justifyContent:'center',backgroundColor:'#e5f0e9'},
-  disc:{width:112,height:112,borderRadius:56,backgroundColor:c.paper,alignItems:'center',justifyContent:'center'},
-  copy:{padding:22,gap:12},
-  title:{fontFamily:boldFont,fontSize:26,lineHeight:33,letterSpacing:-0.6,color:'#173d35'},
-  progress:{flexDirection:'row',gap:7,justifyContent:'center'},
-  dot:{width:7,height:7,borderRadius:4,backgroundColor:'#d4d9d4'},
-  current:{width:22,backgroundColor:'#20483d'},
+  center:{flexGrow:1,justifyContent:'center',paddingVertical:16},
+  content:{gap:24},
+  columns:{flexDirection:'row',alignItems:'center',gap:56,paddingBottom:32},
+  photo:{width:'100%',borderRadius:26,backgroundColor:'#eee8d9'},
+  panel:{marginHorizontal:14,marginTop:-54,marginBottom:6,padding:16,gap:12,backgroundColor:'#fff',borderRadius:20,
+    borderWidth:1,borderColor:'#eeeae2',shadowColor:'#30291d',shadowOffset:{width:0,height:6},shadowRadius:12,shadowOpacity:.1,elevation:5},
+  floating:{marginHorizontal:24,marginTop:-222,padding:20,minHeight:198,justifyContent:'center'},
+  copy:{gap:10,paddingHorizontal:4},
+  segment:{width:23,height:4,borderRadius:3,backgroundColor:'#dce3dd'},
+  active:{backgroundColor:'#235846'},
+  step:{...styles.muted,fontSize:13},
+  title:{fontFamily:boldFont,fontSize:28,lineHeight:35,letterSpacing:-.9,color:'#173d35'},
+  large:{fontSize:40,lineHeight:48,letterSpacing:-1.4},
+  body:{...styles.text,color:'#525e55',lineHeight:24},
+  nav:{...styles.row,marginTop:12},
+  next:{...styles.row,flex:1,minHeight:52,justifyContent:'center',borderRadius:30,backgroundColor:'#173d35'},
+  credit:{...styles.row,justifyContent:'center',minHeight:44,gap:5},
 });
