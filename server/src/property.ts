@@ -14,7 +14,7 @@ export const property = z.object({
   t.lunch.start<t.lunch.end && t.lunch.end<=t.dinner.start && t.dinner.start<t.dinner.end,
   'Enter non-overlapping meal times in order from tiffin through dinner.');
 export const defaults = {
-  name:'Annapurana PG, Taramani',floors:1,advance:0,contact:'',
+  name:'My PG',floors:1,advance:0,contact:'',
   instructions:'Please take only what you’ll eat. If you’ll miss a meal, submit a request so the kitchen can prepare the right amount.',
   times:{breakfast:{start:'07:30',end:'09:30'},lunch:{start:'12:30',end:'14:30'},dinner:{start:'19:30',end:'21:30'}},
 };

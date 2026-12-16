@@ -4,10 +4,21 @@ import * as SecureStore from './sessionStore';
 import {useFocusEffect} from 'expo-router';
 
 export const apiUrl = Platform.OS === "web" ? "/api" : (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/,'');
-const sessionKey = 'annapurana-owner';
+const sessionKey = 'com.innosify.pgpos.session';
+async function readSession() {
+  const current=await SecureStore.getItemAsync(sessionKey);
+  if(current) return current;
+  const legacyKey='annapurana-owner';
+  const previous=await SecureStore.getItemAsync(legacyKey);
+  if(previous) {
+    await SecureStore.setItemAsync(sessionKey,previous);
+    await SecureStore.deleteItemAsync(legacyKey);
+  }
+  return previous;
+}
 type Role = 'owner'|'resident';
 type Call = <T>(path:string, method?:string, data?:unknown) => Promise<T>;
-const Session = createContext<{role:Role;token:string|null; ready:boolean; call:Call; signIn:(phoneNumber:string,password:string)=>Promise<void>; signOut:()=>Promise<void>} | null>(null);
+const Session = createContext<{firstLogin:boolean;finishTour:()=>void;role:Role;token:string|null; ready:boolean; call:Call; signIn:(phoneNumber:string,password:string)=>Promise<void>; signOut:()=>Promise<void>} | null>(null);
 export const useSession = () => {
   const value = useContext(Session);
   if (!value) throw new Error('Session provider missing.');
@@ -32,12 +43,14 @@ async function request<T>(path:string, method:string, data?:unknown, token?:stri
 export function SessionProvider({children}:{children:ReactNode}) {
   const [token,setToken] = useState<string|null>(null);
   const [role,setRole] = useState<Role>('owner');
+  const [firstLogin,setFirstLogin]=useState(false);
   const [ready,setReady] = useState(false);
-  useEffect(()=>{SecureStore.getItemAsync(sessionKey).then(value=>{
+  useEffect(()=>{readSession().then(value=>{
     if (value?.startsWith('resident:')) {setRole('resident');setToken(value.slice(9));}
     else setToken(value);
   }).catch(()=>setToken(null)).finally(()=>setReady(true));},[]);
   const clear = useCallback(async ()=>{
+    setFirstLogin(false);
     setToken(null);
     await SecureStore.deleteItemAsync(sessionKey);
   },[]);
@@ -49,15 +62,16 @@ export function SessionProvider({children}:{children:ReactNode}) {
     }
   },[clear,token]);
   async function signIn(phoneNumber:string,password:string) {
-    const result = await request<{token:string;role:Role}>('/login','POST',{phoneNumber,password});
+    const result = await request<{token:string;role:Role;firstLogin:boolean}>('/login','POST',{phoneNumber,password});
     await SecureStore.setItemAsync(sessionKey,result.role==='resident' ? 'resident:'+result.token : result.token);
+    setFirstLogin(result.firstLogin===true);
     setRole(result.role);setToken(result.token);
   }
   async function signOut() {
     await call('/logout','POST');
     await clear();
   }
-  return <Session.Provider value={{role,token,ready,call,signIn,signOut}}>{children}</Session.Provider>;
+  return <Session.Provider value={{role,token,ready,call,signIn,signOut,firstLogin,finishTour:()=>setFirstLogin(false)}}>{children}</Session.Provider>;
 }
 export const errorMessage = (error:unknown) => error instanceof Error ? error.message : 'Something went wrong. Try again.';
 export function useResource<T>(path:string) {

@@ -1,5 +1,7 @@
 {
-  "name": "annapurana-server",
+  "name": "@innosify/pgpos-server",
+  "author": "Innosify",
+  "description": "Innosify PgPos API for property owners and residents.",
   "private": true,
   "type": "module",
   "scripts": {

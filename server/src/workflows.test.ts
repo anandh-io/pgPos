@@ -12,7 +12,7 @@ const uri = process.env.TEST_MONGODB_URI;
 test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,timeout:60_000}, async t => {
   assert.match(uri!, /^mongodb:\/\/127\.0\.0\.1:\d+\/\?replicaSet=rs0$/);
   const client = await new MongoClient(uri!).connect();
-  const name = 'annapurana_test_' + randomUUID().replaceAll('-','');
+  const name = 'pgpos_test_' + randomUUID().replaceAll('-','');
   const db = client.db(name);
   const password = '0123';
   const port = process.env.TEST_PORT ?? '4197';
@@ -46,7 +46,9 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
     await delay(100);
   }
   await call('/residents','GET',undefined,401);
-  token = (await call('/login','POST',{phoneNumber:'8888888888',password})).token;
+  const session0=await call('/login','POST',{phoneNumber:'8888888888',password});
+  assert.equal(session0.firstLogin,true);
+  token=session0.token;
   const id = randomUUID();
   const residentPath = '/residents/'+id;
   const year = Number(today().slice(0,4)) - (monthNow().slice(5) < '02' ? 1 : 0);
@@ -163,7 +165,9 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
     await call('/residents','POST',{...profile,key:randomUUID()},409);
     await call('/meal-absences','GET',undefined,403);
     await call('/meal-absences','POST',{day:today(),meals:['lunch']},403);
-    token = (await call('/login','POST',firstLogin)).token;
+    const session1=await call('/login','POST',firstLogin);
+    assert.equal(session1.firstLogin,true);
+    token=session1.token;
     await call('/meal-absences','POST',{residentId:secondId,day:today(),meals:['lunch']},400);
     const skipDay=new Date(Date.parse(today()+'T00:00:00Z')+86400000).toISOString().slice(0,10);
     await call('/meal-absences','POST',{day:skipDay,meals:['lunch']});
@@ -182,7 +186,9 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
     await call('/meal-absences','DELETE',{},403);
     await call('/meal-absence-report?day='+skipDay,'GET',undefined,403);
     await call('/residents','GET',undefined,403);
-    token = (await call('/login','POST',secondLogin)).token;
+    const session2=await call('/login','POST',secondLogin);
+    assert.equal(session2.firstLogin,true);
+    token=session2.token;
     assert.deepEqual(await call('/meal-absences'),[]);
     assert.equal((await call('/me/profile'))._id,secondId);
     assert.deepEqual(await call('/me/payments'),[]);
@@ -278,7 +284,9 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
     await call(residentPath+'/status','PATCH',{active:true});
     const earlier=(year-1)+'-12';
     await db.collection('bills').insertOne({residentId:id,month:earlier,floor:'2',room:'203',rent:100,electricity:0,entries:[]});
-    token=(await call('/login','POST',{phoneNumber:profile.phone,password:profile.aadhaar.slice(-4)})).token;
+    const session3=await call('/login','POST',{phoneNumber:profile.phone,password:profile.aadhaar.slice(-4)});
+    assert.equal(session3.firstLogin,false);
+    token=session3.token;
     const history=await call('/me/payments');
     assert.deepEqual(history.map((bill:{month:string})=>bill.month),[february,january]);
     const selected=await call('/me/payments?month='+february);
@@ -338,7 +346,9 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
     await call('/owners/register','POST',{...account,password:'abcd'},400);
     await call('/owners/register','POST',account,201);
     await call('/owners/register','POST',account,409);
-    token=(await call('/login','POST',account)).token;
+    const session4=await call('/login','POST',account);
+    assert.equal(session4.firstLogin,true);
+    token=session4.token;
     assert.equal((await call('/property')).name,account.businessName);
     assert.equal((await call('/residents')).count,0);
     assert.deepEqual(await call('/resident-field-names?q=veh'),['Vehicle number']);
@@ -355,7 +365,9 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
     token=(await call('/login','POST',{phoneNumber:person.phone,password:profile.aadhaar.slice(-4)})).token;
     assert.equal((await call('/property')).name,account.businessName);
     await call('/rooms','GET',undefined,403);
-    token=(await call('/login','POST',account)).token;
+    const session5=await call('/login','POST',account);
+    assert.equal(session5.firstLogin,false);
+    token=session5.token;
     assert.deepEqual(await call('/rooms'),[room]);
     const profileData={phoneNumber:'0000000001',ownerName:'Updated Owner',businessName:'Updated House',profileImage:photo};
     await call('/owner/profile','PUT',profileData);

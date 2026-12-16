@@ -1,6 +1,8 @@
-# PgPos
+# PgPos by Innosify
 
-An owner-only Expo app for Annapurana PG in Taramani, Chennai. The three tabs are **Home**, **People**, and **Rent**. The bell opens the in-app notifications list.
+PgPos is Innosify’s app for PG owners and residents. Each property supplies its own business name, address, and contact details. Android and iOS use `com.innosify.pgpos`, and deep links use `pgpos://`.
+
+For existing installations, retain the configured `MONGODB_DB` and Docker volume. Use `pgpos_local` for new local installations. The Expo slug must match the linked Innosify project in EAS.
 
 ## Requirements
 
@@ -12,19 +14,19 @@ An owner-only Expo app for Annapurana PG in Taramani, Chennai. The three tabs ar
 
 From the project root, run `cd server` and `node --import tsx src/index.ts`. With the default loopback URI, PgPos reuses MongoDB on port 27017 or starts the installed project-local binary and initializes a single-node replica set. Local data persists in `server/.local/data`. If using a fresh checkout, provide `mongod` on PATH or install it in `server/.local/bin/`. For Atlas, set `MONGODB_URI` and `MONGODB_DB` in `server/.env` before starting the backend.
 
-A fresh database needs an owner. Set `OWNER_PHONE` and `OWNER_PASSWORD` in `.env`, then run `node --import tsx src/setup.ts owner` from `server/` once. For the local `annapurana_demo` database, `node --import tsx src/setup.ts seed` loads the fictional profiles.
+A fresh database needs an owner. Set `OWNER_PHONE` and `OWNER_PASSWORD` in `.env`, then run `node --import tsx src/setup.ts owner` from `server/` once. For the local `pgpos_demo` database, `node --import tsx src/setup.ts seed` loads the fictional profiles.
 
 ## Optional Docker setup
 
 With Docker, run these commands once from any directory. This database listens on loopback.
 
 ```bash
-docker run -d --name annapurana-mongo -p 127.0.0.1:27017:27017 -v annapurana-mongo:/data/db mongo:8 mongod --replSet rs0 --bind_ip_all
-docker exec annapurana-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
-docker exec annapurana-mongo mongosh --quiet --eval 'db.hello().isWritablePrimary'
+docker run -d --name pgpos-mongo -p 127.0.0.1:27017:27017 -v pgpos-mongo:/data/db mongo:8 mongod --replSet rs0 --bind_ip_all
+docker exec pgpos-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+docker exec pgpos-mongo mongosh --quiet --eval 'db.hello().isWritablePrimary'
 ```
 
-Repeat the last command until it prints `true`. For a subsequent session, run `docker start annapurana-mongo`. A locally installed `mongod` also works with `--replSet rs0 --bind_ip 127.0.0.1` and the same replica-set initialization in `mongosh`.
+Repeat the last command until it prints `true`. For a subsequent session, run `docker start pgpos-mongo`. A locally installed `mongod` also works with `--replSet rs0 --bind_ip 127.0.0.1` and the same replica-set initialization in `mongosh`.
 
 ## Start the API
 
@@ -67,7 +69,7 @@ Scan the Expo QR code with the matching Expo Go app or use `npm run android` / `
 
 ## Optional fictional demo
 
-Configure `server/.env` with `MONGODB_DB=annapurana_demo` and a local MongoDB URI, then run these commands in `server/`.
+Configure `server/.env` with `MONGODB_DB=pgpos_demo` and a local MongoDB URI, then run these commands in `server/`.
 
 ```bash
 npm run owner

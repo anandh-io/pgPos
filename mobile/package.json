@@ -1,6 +1,8 @@
 {
-  "name": "annapurana-mobile",
+  "name": "@innosify/pgpos-mobile",
   "version": "1.0.0",
+  "author": "Innosify",
+  "description": "PgPos by Innosify helps PG owners and residents manage rooms, rent, and meals.",
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
@@ -24,6 +26,7 @@
     "expo-print": "~15.0.8",
     "expo-router": "~6.0.0",
     "expo-secure-store": "~15.0.0",
+    "expo-splash-screen": "~31.0.13",
     "expo-status-bar": "~3.0.0",
     "react": "19.1.0",
     "react-dom": "^19.1.0",

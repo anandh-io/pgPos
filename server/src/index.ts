@@ -24,7 +24,7 @@ function workspaceFor(account:{workspace:string;businessName:string}) {
 }
 async function nextResidentCode(session:ClientSession) {
   const counter = await db.counters.findOneAndUpdate({_id:'residentCode'},{$inc:{value:1}},{session,upsert:true,returnDocument:'after'});
-  return 'ANP'+String(counter!.value).padStart(3,'0');
+  return 'PG'+String(counter!.value).padStart(3,'0');
 }
 async function assignMissingCode(id:string,session:ClientSession) {
   const filter = {_id:id,residentCode:{$exists:false}};
@@ -66,7 +66,7 @@ function receiptHtml(receipt:Receipt) {
   const acknowledgement=hasPayment
     ? `Received with thanks from <strong>${escapeHtml(resident.name)}</strong> for <strong>${escapeHtml(monthTitle)}</strong>. Total received: <strong>${escapeHtml(receiptMoney(bill.collected))}</strong>.`
     : `Monthly rent statement for <strong>${escapeHtml(resident.name)}</strong> for <strong>${escapeHtml(monthTitle)}</strong>.`;
-  return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=4,user-scalable=yes"><title>${escapeHtml(business.businessName)} · ${escapeHtml(receipt.invoiceNumber)}</title>
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="application-name" content="PgPos"><meta name="author" content="Innosify"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=4,user-scalable=yes"><title>${escapeHtml(business.businessName)} · ${escapeHtml(receipt.invoiceNumber)}</title>
     <style>
       *{box-sizing:border-box}
       body{margin:0;background:#fff;color:#222;font:15px/1.5 Arial,Helvetica,sans-serif}
@@ -128,7 +128,7 @@ app.get(['/receipt/:id','/api/receipt/:id'],async(req,res)=>{
   res.type('html').send(receiptHtml(receipt));
 });
 type Login = {_id:string;phone:string;account?:string;residentId?:string;moveOut?:string};
-const logins=root.client.db(process.env.MONGODB_DB || 'annapurana_local').collection<Login>('phoneLogins');
+const logins=root.client.db(root.accounts.dbName).collection<Login>('phoneLogins');
 await logins.createIndex({phone:1});
 const activePhone=(phone:string)=>({phone,moveOut:{$not:{$lte:today()}}});
 async function setLogin(session:ClientSession,account?:string,person?:Resident,ownerPhone?:string,backfill=false) {
@@ -214,8 +214,14 @@ app.post('/login', async (req,res) => {
   const ipAttempts=loginAttempts.get(key);
   if(ipAttempts) ipAttempts.count--;
   const token = randomBytes(32).toString('hex');
-  await db.sessions.insertOne({_id:tokenHash(token),...(account ? {account:account._id} : {}),...(resident ? {residentId:resident._id} : {expires:new Date(now + 30 * 86_400_000)})});
-  res.json({token,role:resident ? 'resident' : 'owner'});
+  const firstLogin=await root.client.withSession(session=>session.withTransaction(async()=>{
+    const marker=await data.firstLogins.updateOne({_id:resident ? 'resident:'+resident._id : 'owner'},
+      {$setOnInsert:{at:new Date(now)}},{upsert:true,session});
+    await root.sessions.insertOne({_id:tokenHash(token),...(account ? {account:account._id} : {}),
+      ...(resident ? {residentId:resident._id} : {expires:new Date(now + 30 * 86_400_000)})},{session});
+    return marker.upsertedCount===1;
+  }));
+  res.json({token,role:resident ? 'resident' : 'owner',firstLogin});
 });
 app.use(async (req,res,next) => {
   const token = req.get('authorization')?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
@@ -954,5 +960,5 @@ export default app;
 
 if (!process.env.VERCEL) {
   const port = Number(process.env.PORT ?? 4000);
-  app.listen(port,'0.0.0.0',()=>console.log('Annapurana API listening on port',port));
+  app.listen(port,'0.0.0.0',()=>console.log('Innosify PgPos API listening on port',port));
 }

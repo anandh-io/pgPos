@@ -32,13 +32,8 @@ export function shiftMonth(value:string, amount:number) {
 export function IconButton({icon,label,onPress,disabled=false}:{icon:keyof typeof Ionicons.glyphMap;label:string;onPress:()=>void;disabled?:boolean}) {
   return <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} style={({pressed})=>[styles.icon,{opacity:disabled ? .4 : pressed ? .7 : 1}]}><Ionicons name={icon} size={21} color={c.ink}/></Pressable>;
 }
-export function BrandIcon() {
-  return <View accessible={false} aria-hidden importantForAccessibility="no-hide-descendants"
-    style={{width:36,height:36,borderRadius:10,backgroundColor:'#173d35'}}>
-    <View style={{position:'absolute',left:9,top:8,width:18,height:14,borderWidth:4,borderColor:'#fffdf8',borderTopRightRadius:6,borderBottomRightRadius:6}}/>
-    <View style={{position:'absolute',left:9,top:19,width:4,height:9,backgroundColor:'#fffdf8'}}/>
-    <View style={{position:'absolute',left:18,top:24,width:8,height:4,borderRadius:1,backgroundColor:'#a7d5b3'}}/>
-  </View>;
+export function BrandIcon({size=36}:{size?:number}) {
+  return <Image accessible={false} source={require('../assets/splash.png')} style={{width:size,height:size}}/>;
 }
 function OwnerProfileButton() {
   const owner=useResource<{profileImage?:string}>('/owner/profile');

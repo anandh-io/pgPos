@@ -15,10 +15,15 @@ export async function connect() {
     await prepareLocalMongo(uri);
   }
   const client = await new MongoClient(uri).connect();
+  // Reuse existing local installations when no database was explicitly configured.
+  if(!process.env.MONGODB_DB && /^mongodb:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(uri)) {
+    const legacy=client.db('annapurana_local');
+    if(await legacy.listCollections({name:'settings'},{nameOnly:true}).hasNext()) process.env.MONGODB_DB=legacy.databaseName;
+  }
   return openWorkspace(client);
 }
 export async function openWorkspace(client:MongoClient,workspace='',businessName=defaults.name) {
-  const db = client.db(process.env.MONGODB_DB || 'annapurana_local');
+  const db = client.db(process.env.MONGODB_DB || 'pgpos_local');
   function collection<T extends Document>(name:string):Collection<T> {
     return db.collection<T>(workspace ? 'pg_'+workspace+'_'+name : name);
   }
@@ -49,6 +54,7 @@ export async function openWorkspace(client:MongoClient,workspace='',businessName
   else await owners.updateOne({_id:'owner',...missingPhone},initialPhone);
   const counters = collection<{_id:string;value:number}>('counters');
   const receipts = db.collection<Receipt>('receiptShares');
+  const firstLogins=collection<{_id:string;at:Date}>('firstLogins');
   const sessions = db.collection<{_id:string; expires?:Date;account?:string;residentId?:string;generation?:string}>('sessions');
   const foods = collection<{_id:string;text:string;photoId:string}>('foods');
   const mealPhotos = collection<{_id:string;image:string}>('mealPhotos');
@@ -69,7 +75,7 @@ export async function openWorkspace(client:MongoClient,workspace='',businessName
     sessions.createIndex({expires:1},{expireAfterSeconds:0}),
     receipts.createIndex({workspace:1,residentId:1,month:1},{unique:true}),
   ]);
-  return {client,accounts,fieldNames,sharedFieldNames,dailyMenus,foods,mealPhotos,settings,counters,receipts,rooms,residents,bills,owners,sessions,menus,overrides,absences,residentAccess};
+  return {client,firstLogins,accounts,fieldNames,sharedFieldNames,dailyMenus,foods,mealPhotos,settings,counters,receipts,rooms,residents,bills,owners,sessions,menus,overrides,absences,residentAccess};
 }
 
 export async function migrateLegacyPayments(bills:Collection<Bill>) {

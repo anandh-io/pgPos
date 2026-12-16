@@ -13,8 +13,8 @@ if (action === 'seed') {
   const local = /^mongodb:\/\/(localhost|127\.0\.0\.1)(:\d+)?(?:[/?]|$)/.test(uri);
   const atlasDemo = process.argv.includes('--atlas-demo') && uri.startsWith('mongodb+srv://') &&
     new URL(uri).hostname.endsWith('.mongodb.net');
-  if ((!local && !atlasDemo) || process.env.MONGODB_DB !== 'annapurana_demo') {
-    throw new Error('Use the dedicated annapurana_demo database. Atlas demo seeding requires --atlas-demo.');
+  if ((!local && !atlasDemo) || !['pgpos_demo','annapurana_demo'].includes(process.env.MONGODB_DB ?? '')) {
+    throw new Error('Use the dedicated pgpos_demo database. Atlas demo seeding requires --atlas-demo.');
   }
 }
 const db = await connect();

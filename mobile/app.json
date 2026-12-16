@@ -2,14 +2,29 @@
   "expo": {
     "name": "PgPos",
     "slug": "annapurana-pg",
-    "scheme": "annapurana-pg",
+    "scheme": "pgpos",
+    "version": "1.0.0",
+    "description": "PgPos by Innosify helps PG owners and residents manage rooms, rent, and meals.",
+    "primaryColor": "#173d35",
+    "web": {
+      "name": "PgPos by Innosify",
+      "shortName": "PgPos",
+      "description": "PgPos by Innosify helps PG owners and residents manage rooms, rent, and meals.",
+      "themeColor": "#173d35",
+      "backgroundColor": "#fffdfa",
+      "favicon": "./assets/favicon.png"
+    },
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "android": {
-      "package": "com.annapurana.taramani"
+      "package": "com.innosify.pgpos",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive.png",
+        "backgroundColor": "#173d35"
+      }
     },
     "ios": {
-      "bundleIdentifier": "com.annapurana.taramani"
+      "bundleIdentifier": "com.innosify.pgpos"
     },
     "plugins": [
       "expo-router",
@@ -21,6 +36,15 @@
           "cameraPermission": "Take a resident profile photo.",
           "microphonePermission": false
         }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#fffdfa",
+          "image": "./assets/splash.png",
+          "imageWidth": 96,
+          "resizeMode": "contain"
+        }
       ]
     ],
     "extra": {
@@ -29,6 +53,7 @@
         "projectId": "55620a1b-62e2-4ffd-856a-2f7655d8eeca"
       }
     },
-    "owner": "innosify"
+    "owner": "innosify",
+    "icon": "./assets/icon.png"
   }
 }
