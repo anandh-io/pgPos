@@ -11,13 +11,13 @@ export default function MealDay() {
   const menu=useResource<DayMenu>('/menu/'+day);
   const property=useResource<PropertySettings>('/property');
   return <Screen title={dateLabel(day)} back>
-    <Status kind="meal" count={3} busy={(!menu.data && menu.busy) || (!property.data && property.busy)}
+    <Status kind="mealDay" count={3} busy={(!menu.data && menu.busy) || (!property.data && property.busy)}
       error={menu.error || property.error} reload={()=>{menu.reload();property.reload();}}/>
     {menu.data && property.data && mealKeys.map(key=>{
       const item=menu.data!.meals[key], image=menu.data!.photos?.[key], time=property.data!.times[key];
-      return <View key={key} style={[styles.card,{padding:0,overflow:'hidden',gap:0}]}>
-        {item && <Image source={image ? {uri:image} : require('../assets/meal.jpg')} accessibilityLabel={names[key]+' meal'} resizeMode="cover" style={{width:'100%',height:145}}/>}
-        <View style={{padding:20,gap:10}}>
+      return <View key={key} style={[styles.card,styles.menuDayCard]}>
+        {item && <Image source={image ? {uri:image} : require('../assets/meal.jpg')} accessibilityLabel={names[key]+' meal'} resizeMode="cover" style={styles.mealDayImage}/>}
+        <View style={styles.menuDayBody}>
           <View style={styles.wrapSpread}><Text style={styles.h2}>{names[key]}</Text><Text style={styles.text}>{time.start} – {time.end}</Text></View>
           <Text style={styles.value}>{item ?? 'Unavailable'}</Text>
           {!!item && <Text style={styles.muted}>{menu.data!.types?.[key] ?? 'Type unspecified'}</Text>}

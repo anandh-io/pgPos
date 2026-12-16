@@ -44,6 +44,6 @@ export default function PropertyPreferences() {
   const meals=section==='meals';
   const property=useResource<PropertySettings>('/property');
   return <Screen title={meals ? 'Meal service' : 'Property details'} back>
-    <Status kind="form" {...property}/>{property.data && <Editor key={section} initial={property.data} meals={meals}/>}
+    <Status kind={meals?'service':'property'} {...property}/>{property.data && <Editor key={section} initial={property.data} meals={meals}/>}
   </Screen>;
 }

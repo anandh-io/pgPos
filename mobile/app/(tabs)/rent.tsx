@@ -55,7 +55,7 @@ export default function Rent() {
       ListHeaderComponent={<View style={{gap:14,paddingBottom:14}}>
     <MonthPicker value={month} onChange={value=>{setMonth(value);setFloor('');setRoom('');}}/>
     <FloorRoomFilters floor={floor} room={room} floors={floors} rooms={filters.rooms} onFloor={selectFloor} onRoom={setRoom}/>
-    {!report && busy && <Status busy kind="summary"/>}
+    {!report && busy && <Status busy kind="rentTotals"/>}
     {report && <>
       <View style={[styles.card,{backgroundColor:c.pale}]}>
         <Text style={styles.h2}>{monthLabel(month)} bill totals</Text>
@@ -65,7 +65,7 @@ export default function Rent() {
         <Row title="Remaining due" right={<Text style={styles.h2}>{rupees(report.totals.due)}</Text>}/>
       </View>
     </>}</View>}
-      renderItem={({item:row})=><View style={{paddingVertical:6,borderBottomColor:c.line,borderBottomWidth:1}}>
+      renderItem={({item:row})=><View style={styles.rentRow}>
         <Row title={row.person.name} sub={'Floor '+row.floor+' · Room '+row.room+(row.bill?.balance===0 ? '' : ' · '+row.status)}
           right={row.bill && <RentBalance amount={row.bill.balance}/>}
           onPress={()=>router.push({pathname:'/resident',params:{id:row.person._id,month}})}/>

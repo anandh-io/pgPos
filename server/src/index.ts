@@ -36,6 +36,7 @@ for await (const resident of db.residents.find({residentCode:{$exists:false}},{p
   await db.client.withSession(session=>session.withTransaction(()=>assignMissingCode(resident._id,session)));
 }
 const app = express();
+if (process.env.RENDER) app.set('trust proxy', 1);
 const pageSize = 20;
 app.disable('x-powered-by');
 app.use(express.json({limit:'2mb'}));
@@ -588,7 +589,7 @@ app.post('/residents/:id/bills/:month/receipt',async(req,res)=>{
       const counter=existing ? null : await root.counters.findOneAndUpdate({_id:'receiptInvoice'},{$inc:{value:1}},{session,upsert:true,returnDocument:'after'});
       const id=existing?existing._id:randomBytes(24).toString('hex');
       const businessName=account?.businessName ?? property?.name ?? legacyOwner?.businessName ?? 'PgPos';
-      const origin=process.env.VERCEL ? `https://${req.get('host')}` : `${req.protocol}://${req.get('host')}`;
+      const origin = process.env.RENDER_EXTERNAL_URL || (process.env.VERCEL ? `https://${req.get('host')}` : `${req.protocol}://${req.get('host')}`);
       const receipt:Receipt={_id:id,workspace,residentId:person._id,month:billingMonth,invoiceNumber:existing?.invoiceNumber ?? 'PGP-'+String(counter!.value).padStart(6,'0'),issuedAt:existing?.issuedAt ?? new Date().toISOString(),shareUrl:existing?.shareUrl ?? `${origin}/api/receipt/${id}`,
         business:{ownerName:account?.ownerName ?? legacyOwner?.ownerName,businessName,address1:account?.address1 ?? legacyOwner?.address1,address2:account?.address2 ?? legacyOwner?.address2,city:account?.city ?? legacyOwner?.city,state:account?.state ?? legacyOwner?.state,phoneNumber:account?.phoneNumber ?? legacyOwner?.phoneNumber ?? property?.contact,profileImage:account?.profileImage ?? legacyOwner?.profileImage},
         resident:{residentCode:person.residentCode,name:person.name,phone:person.phone,room:person.room,floor:person.floor},

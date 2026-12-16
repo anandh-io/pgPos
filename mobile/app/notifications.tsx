@@ -9,7 +9,7 @@ export default function Notifications() {
   const {signOut} = useSession();
   const save = useSave();
   return <Screen title="Notifications" back>
-    <Status kind="rent" count={3} {...feed}/>
+    <Status kind="notices" {...feed}/>
     {feed.data?.length === 0 && <Empty text="You’re all caught up."/>}
     {!!feed.data?.length && <View style={styles.card}>{feed.data.map(item=><Row key={item.kind+item.id+item.month} title={item.name}
       sub={item.kind === 'missing' ? 'Rent entry missing · ' + monthLabel(item.month) : item.kind === 'due' ? rupees(item.balance) + ' due · ' + monthLabel(item.month) : 'Unsettled move-out'}

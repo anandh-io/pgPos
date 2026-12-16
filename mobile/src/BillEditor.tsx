@@ -3,7 +3,7 @@ import {Text,View} from 'react-native';
 import {RoomRate} from './RoomRate';
 import {useResource,useSession} from './api';
 import type {Bill,Detail} from './types';
-import {Button,Field,IconButton,SaveState,styles,toPaise,useSave} from './ui';
+import {Button,Field,IconButton,SaveState,Status,styles,toPaise,useSave} from './ui';
 import {randomUUID} from './uuid';
 
 function FieldPair({children}:{children:ReactNode}) {
@@ -75,6 +75,7 @@ export function BillEditor({person,bill,path,onSaved,readOnly=false,embedded=fal
 
     <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
       <View style={{flex:1,gap:10}}>
+        {!sameBillRoom && catalog.busy && !catalog.data && <Status busy kind="secondaryText"/>}
         <RoomRate standard={standard} charged={rent.trim()?Math.round(Number(rent)*100):NaN}/>
         <Text style={styles.label}>Total payable</Text>
       </View>

@@ -30,7 +30,7 @@ export default function RentManagement() {
   const path='/residents/'+id+'/bills/'+month;
 
   return <Screen title="Manage rent" back>
-    <Status kind="profile" {...result}/>
+    <Status kind="manageRent" {...result}/>
     {person && <>
       <MonthPicker value={month} min={person.moveIn.slice(0,7)} onChange={setMonth}/>
 
@@ -48,14 +48,14 @@ export default function RentManagement() {
         <Button title={bill?'Edit rent':'Add rent'} icon="create-outline" disabled={!bill&&!canAdd} onPress={()=>setSheet('rent')}/>
       </View>
 
-      <View style={{gap:14,paddingVertical:8}}>
+      <View style={styles.residentSection}>
         <Text style={styles.h2}>Entries</Text>
         {bill ? <PaymentHistory entries={bill.entries} onEdit={setEditingEntry}/> :
           <Text style={styles.muted}>Save the rent details before recording a payment.</Text>}
         {bill && <Button title="Add payment" kind="secondary" icon="add" onPress={()=>setSheet('payment')}/>}
       </View>
 
-      {bill && <View style={{gap:14,paddingVertical:8}}>
+      {bill && <View style={styles.residentSection}>
         <View style={styles.divider}/>
         <Text style={styles.h2}>Monthly summary</Text>
         <ChargeLine label="Total payable" amount={bill.payable}/>

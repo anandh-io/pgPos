@@ -92,7 +92,7 @@ export default function OwnerProfile() {
   const [editing,setEditing]=useState(false);
   const logout=useSave();
   return <Screen title="Owner profile" back>
-    <Status kind="profile" {...result}/>
+    <Status kind="ownerProfile" {...result}/>
     {result.data && (editing
       ? <ProfileForm key={result.data.phoneNumber} source={result.data} onSaved={()=>{setEditing(false);result.reload();}} onCancel={()=>setEditing(false)}/>
       : <>

@@ -1,3 +1,4 @@
+import {ReceiptLoading} from './LoadingSkeleton';
 import {WebView} from 'react-native-webview';
 import type {WebViewMessageEvent} from 'react-native-webview';
 import {styles} from './theme';
@@ -19,6 +20,7 @@ export function ReceiptViewer({uri,onDownload}:{uri:string;onDownload:()=>void})
     onMessage={handleMessage}
     style={styles.receiptWebView}
     androidLayerType="hardware"
+    renderLoading={()=> <ReceiptLoading/>}
     startInLoadingState
   />;
 }

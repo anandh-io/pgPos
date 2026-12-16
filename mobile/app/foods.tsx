@@ -48,7 +48,7 @@ export default function Foods() {
   return <Screen title="Food library" back>
     {item ? <FoodForm key={item._id} item={item} done={saved=>{setItem(undefined);if(saved)list.reload();}}/> : <>
       <Button title="Add food" icon="add" onPress={()=>setItem({_id:randomUUID(),text:'',photoId:''})}/>
-      <Status {...list}/>
+      <Status kind="foods" {...list}/>
       {list.data && <View style={styles.card}>{list.data.length ? list.data.map(food=><View key={food._id} style={styles.row}>
         <Pressable accessibilityRole="button" onPress={()=>setItem(food)} style={[styles.row,{flex:1,minHeight:60}]}>
           {!!food.photoId && <FoodThumbnail id={food.photoId}/>}

@@ -13,7 +13,7 @@ export default function MyPayments() {
   const bill=result.data?.bill;
   return <Screen back title="My payments">
     <MonthPicker value={month} min={result.data?.joiningMonth ?? month} onChange={setMonth}/>
-    <Status kind="summary" {...result}/>
+    <Status kind="payments" {...result}/>
     {result.data && !bill && <Empty text={'No rent entry recorded for '+monthLabel(month)+'.'}/>}
     {bill && <View style={styles.card}>
       <Text style={styles.h2}>Rent summary</Text>

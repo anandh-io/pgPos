@@ -117,14 +117,14 @@ function ProfileForm({person,advance=0}:{person?:Person;advance?:number}) {
   }
 
   return <>
-    <View style={{gap:14,paddingVertical:8}}>
+    <View style={styles.residentSection}>
       <Text style={styles.h2}>Resident information</Text>
       <Text style={styles.muted}>* Required</Text>
       <Field {...manualInput} label="Full name *" value={form.name} onChangeText={v=>field('name',v)}/>
       <Field {...manualInput} label="Mobile number *" keyboardType="phone-pad" value={form.phone} onChangeText={v=>field('phone',v)}/>
       <Field {...manualInput} label="Permanent address *" multiline value={form.address} onChangeText={v=>field('address',v)}/>
     </View>
-    <View style={{gap:14,paddingVertical:8}}>
+    <View style={styles.residentSection}>
       <Text style={styles.h2}>Profile photo *</Text>
       {photo ? <Image source={{uri:photo}} accessibilityLabel="Resident profile photo" style={{width:100,height:100,borderRadius:24}}/> : person?.hasPhoto && <ResidentPhoto id={person._id} name={person.name} size={100}/>}
       <View style={styles.wrap}>
@@ -133,17 +133,19 @@ function ProfileForm({person,advance=0}:{person?:Person;advance?:number}) {
       </View>
       <SaveState {...picker}/>
     </View>
-    <View style={{gap:14,paddingVertical:8}}>
+    <View style={styles.residentSection}>
       <Text style={styles.h2}>Room and rent</Text>
-      <Status kind="inline" {...catalog}/>
-      <Select required label="Floor" value={form.floor} options={Array.from(new Set(rooms.map(r=>r.floor)))} onSelect={floor=>{
-        if (floor!==form.floor) setForm(v=>({...v,floor,room:'',defaultRent:''}));
-      }}/>
-      <Select required key={form.floor} label="Room number" value={form.room} options={rooms.filter(r=>r.floor===form.floor).map(r=>r.room)}
-        onSelect={room=>{
-          const selected = rooms.find(r=>r.floor===form.floor && r.room===room);
-          if (selected && room!==form.room) setForm(v=>({...v,room,defaultRent:String(selected.defaultRent/100)}));
+      <Status kind="roomChoices" {...catalog}/>
+      {(catalog.data || catalog.error) && <>
+        <Select required label="Floor" value={form.floor} options={Array.from(new Set(rooms.map(r=>r.floor)))} onSelect={floor=>{
+          if (floor!==form.floor) setForm(v=>({...v,floor,room:'',defaultRent:''}));
         }}/>
+        <Select required key={form.floor} label="Room number" value={form.room} options={rooms.filter(r=>r.floor===form.floor).map(r=>r.room)}
+          onSelect={room=>{
+            const selected = rooms.find(r=>r.floor===form.floor && r.room===room);
+            if (selected && room!==form.room) setForm(v=>({...v,room,defaultRent:String(selected.defaultRent/100)}));
+          }}/>
+      </>}
       <Button title="Manage rooms and rates" kind="secondary" onPress={()=>router.push('/rooms')}/>
       <Field {...manualInput} label="Bed label (optional)" value={form.bed} onChangeText={v=>field('bed',v)}/>
       <DateField label="Date of joining *" value={form.moveIn} max={today()} onChange={v=>field('moveIn',v)}/>
@@ -156,7 +158,7 @@ function ProfileForm({person,advance=0}:{person?:Person;advance?:number}) {
       {!!form.moveOut && <DateField label="Move-out date" value={form.moveOut} min={form.moveIn} onChange={v=>field('moveOut',v)}/>}
       {!!form.moveOut && <Button title="Clear move-out date" kind="secondary" onPress={()=>field('moveOut','')}/>}
     </View>
-    <View style={{gap:14,paddingVertical:8}}>
+    <View style={styles.residentSection}>
       <Text style={styles.h2}>Additional details</Text>
       <Field {...manualInput} label={person?.hasPin && !person.aadhaar ? 'Aadhaar number' : 'Aadhaar number *'} keyboardType="number-pad" maxLength={12} inputMode="numeric" nativeID="resident-aadhaar" value={aadhaar}
         placeholder="12-digit Aadhaar number" onChangeText={text=>setAadhaar(text.replace(/[^0-9]/g,''))}/>
@@ -197,11 +199,11 @@ function ProfileForm({person,advance=0}:{person?:Person;advance?:number}) {
 }
 function Existing({id}:{id:string}) {
   const result = useResource<Person>('/residents/'+id);
-  return <><Status kind="form" count={2} {...result}/>{result.data && <ProfileForm key={id} person={result.data}/>}</>;
+  return <><Status kind="editResident" {...result}/>{result.data && <ProfileForm key={id} person={result.data}/>}</>;
 }
 function NewResident() {
   const settings = useResource<PropertySettings>('/property');
-  return <><Status kind="form" count={2} {...settings}/>{settings.data && <ProfileForm advance={settings.data.advance}/>}</>;
+  return <><Status kind="addResident" {...settings}/>{settings.data && <ProfileForm advance={settings.data.advance}/>}</>;
 }
 export default function Profile() {
   const {id} = useLocalSearchParams<{id?:string}>();

@@ -100,3 +100,11 @@ From the workspace root:
 ```
 
 The integration suite requires the local replica set. It creates and cleans up a fresh test database, and starts an API on port 4197. Set `TEST_PORT` if that port is occupied. Running `npm test` without `TEST_MONGODB_URI` runs the domain tests alone.
+
+## Deploy the API on Render
+
+1. Push the repository with `render.yaml` at the root. In the [Render dashboard](https://dashboard.render.com/), choose **New → Blueprint** and connect the repository. The Blueprint uses the free plan, which can delay the first request after inactivity.
+2. Enter the existing production `MONGODB_URI` and `MONGODB_DB` when prompted. Use a replica set such as MongoDB Atlas for transactions. Allow the service’s outbound IP ranges in Atlas Network Access. Keep credentials in Render. Leave `VERCEL` unset and let Render supply `PORT`.
+3. Open the assigned HTTPS URL with `/health` appended and confirm it returns `{"ok":true}`. Test sign-in with an existing account before switching clients. Do not seed the production database.
+4. In the Expo project’s **preview** environment, set `EXPO_PUBLIC_API_URL` to the assigned HTTPS origin without `/api` or `/health`. From `mobile`, run `eas build --platform android --profile preview`. Set the same variable in `mobile/.env` for local native testing against Render.
+5. Keep Vercel available for older installed builds until users upgrade. Web clients use relative `/api` requests, so update any deployed web proxy to forward those requests to Render with the prefix stripped.

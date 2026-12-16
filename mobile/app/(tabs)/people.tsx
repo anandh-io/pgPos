@@ -73,12 +73,12 @@ export default function People() {
         </View>
         <FloorRoomFilters floor={floor} room={room} floors={floors} rooms={[...options.rooms].sort(numeric)}
           onFloor={value=>{if(value!==floor){setFloor(value);setRoom('');setOptions(current=>({...current,rooms:[]}));}}} onRoom={setRoom}/>
-        {(!busy || people.length>0) && <Text style={styles.muted}>{count} {count===1 ? 'resident' : 'residents'}</Text>}
+        {busy && !people.length ? <Status busy kind="count"/> : <Text style={styles.muted}>{count} {count===1 ? 'resident' : 'residents'}</Text>}
       </View>}
       ItemSeparatorComponent={()=><View style={{height:9}}/>}
       renderItem={({item})=><Pressable accessibilityRole="button" accessibilityLabel={item.name+(status==='moved' ? ', inactive' : '')+', floor '+item.floor+', room '+item.room}
         onPress={()=>router.push({pathname:'/resident',params:{id:item._id}})}
-        style={({pressed})=>[styles.row,{padding:10,gap:14,backgroundColor:pressed ? c.pale : 'transparent'}]}>
+        style={({pressed})=>[styles.peopleRow,{backgroundColor:pressed ? c.pale : 'transparent'}]}>
         <ResidentPhoto id={item._id} name={item.name}/>
         <View style={{flex:1,gap:6}}>
           <Text style={styles.emphasis}>{item.name}</Text>
@@ -93,7 +93,7 @@ export default function People() {
         </View>
         <Ionicons name="chevron-forward" size={18} color={c.muted}/>
       </Pressable>}
-      ListFooterComponent={<Status kind="person" count={3} busy={busy} error={error} reload={load}/>}
+      ListFooterComponent={<Status kind={status==='moved'?'inactivePerson':'person'} count={3} busy={busy} error={error} reload={load}/>}
       ListEmptyComponent={!busy && !error ? <Text style={styles.muted}>{term || floor || room ? 'No residents match these filters.' : 'No residents in this group.'}</Text> : null}/>
   </Screen>;
 }

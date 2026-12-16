@@ -39,11 +39,11 @@ function OwnerProfileButton() {
   const owner=useResource<{profileImage?:string}>('/owner/profile');
   return <Pressable accessibilityRole="button" accessibilityLabel="Open owner profile" onPress={()=>router.push('/owner-profile')}
     style={[styles.icon,{overflow:'hidden',backgroundColor:'#eaf1eb'}]}>
-    {owner.data?.profileImage ? <Image source={{uri:owner.data.profileImage}} style={{width:'100%',height:'100%'}}/> :
+    {owner.busy && !owner.data ? <LoadingSkeleton kind="avatar"/> : owner.data?.profileImage ? <Image source={{uri:owner.data.profileImage}} style={{width:'100%',height:'100%'}}/> :
       <Ionicons name="person-outline" size={21} color="#205344"/>}
   </Pressable>;
 }
-export function Screen({title,children,back=false,backLabel='Back',action,scrollable=true,brandHeader=false,subtitle}:{brandHeader?:boolean;scrollable?:boolean;title:string;children:ReactNode;back?:boolean;backLabel?:string;action?:ReactNode;subtitle?:string}) {
+export function Screen({title,children,back=false,backLabel='Back',action,scrollable=true,brandHeader=false,subtitle,loadingTitle=false}:{loadingTitle?:boolean;brandHeader?:boolean;scrollable?:boolean;title:string;children:ReactNode;back?:boolean;backLabel?:string;action?:ReactNode;subtitle?:string}) {
   const insets = useSafeAreaInsets();
   const {role,signOut}=useSession();
   const logout=useSave();
@@ -62,7 +62,7 @@ export function Screen({title,children,back=false,backLabel='Back',action,scroll
       {title === 'PgPos' && <BrandIcon/>}
       <View style={styles.fill}>
         {brandHeader && <Text style={styles.welcome}>Welcome to</Text>}
-        <Text accessibilityRole="header" style={[styles.navigationTitle,back && styles.sectionTitle,brandHeader && styles.businessTitle]}>{title}</Text>
+        {loadingTitle ? <LoadingSkeleton kind="business"/> : <Text accessibilityRole="header" style={[styles.navigationTitle,back && styles.sectionTitle,brandHeader && styles.businessTitle]}>{title}</Text>}
         {brandHeader && subtitle && <Text numberOfLines={2} style={styles.businessSubtitle}>{subtitle}</Text>}
       </View>
       {back ? <View style={styles.headerSide}>{action}</View> : action}
@@ -122,13 +122,13 @@ export function Chip({label,onPress,selected=false}:{label:string;onPress:()=>vo
 export function Field({label,...props}:TextInputProps & {label:string}) {
   return <View style={styles.fieldGroup}><Text style={styles.label}>{label}</Text><TextInput placeholderTextColor={c.muted} accessibilityLabel={label} {...props} style={[styles.input,props.multiline && {minHeight:82,textAlignVertical:'top'},props.style]}/></View>;
 }
-export function Status({busy,error,reload,data,kind,count}:{busy?:boolean;error?:string;reload?:()=>void;data?:unknown;kind?:SkeletonKind;count?:number}) {
+export function Status({busy,error,reload,data,kind,count,heading}:{heading?:ReactNode;busy?:boolean;error?:string;reload?:()=>void;data?:unknown;kind?:SkeletonKind;count?:number}) {
   if (error) return <View style={styles.card}>
     <View style={styles.row}><Ionicons name="cloud-offline-outline" color="#426657" size={22}/><Text style={[styles.h2,{flex:1}]}>Couldn’t load this section</Text></View>
     <Text accessibilityRole="alert" style={styles.text}>{error}</Text>
     {reload && <Button title="Try again" icon="refresh-outline" onPress={reload} kind="secondary"/>}
   </View>;
-  return busy && data===undefined ? <LoadingSkeleton kind={kind} count={count}/> : null;
+  return busy && data===undefined ? <LoadingSkeleton kind={kind} count={count} heading={heading}/> : null;
 }
 export function Empty({text}:{text:string}) {
   return <View style={styles.card}><Text style={styles.muted}>{text}</Text></View>;
@@ -143,7 +143,7 @@ export function Pagination({page,pages,onPage}:{page:number;pages:number;onPage:
   return pages > 1 || page > 1 ? <View style={styles.spread}><IconButton icon="chevron-back" label="Previous page" onPress={()=>onPage(page-1)} disabled={page===1}/><Text style={styles.muted}>Page {page} of {pages}</Text><IconButton icon="chevron-forward" label="Next page" onPress={()=>onPage(page+1)} disabled={page>=pages}/></View> : null;
 }
 export function MonthPicker({value,onChange,min}:{value:string;min?:string;onChange:(month:string)=>void}) {
-  return <View style={[styles.card,styles.spread]}>
+  return <View style={[styles.card,styles.monthControl]}>
     <IconButton icon="chevron-back" label="Previous month" disabled={!!min && value<=min} onPress={()=>onChange(shiftMonth(value,-1))}/>
     <Text style={[styles.h2,{flex:1,textAlign:'center'}]}>{monthLabel(value)}</Text>
     <IconButton icon="chevron-forward" label="Next month" disabled={value>=monthNow()} onPress={()=>onChange(shiftMonth(value,1))}/>

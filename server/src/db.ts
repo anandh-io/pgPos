@@ -7,9 +7,9 @@ import type {Bill, Menu, Receipt, Resident} from './domain.js';
 
 export async function connect() {
   const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017';
-  if (process.env.VERCEL) {
+  if (process.env.RENDER || process.env.VERCEL) {
     if (!process.env.MONGODB_URI || !process.env.MONGODB_DB) {
-      throw new Error('Set MONGODB_URI and MONGODB_DB in the Vercel project settings.');
+      throw new Error('Set MONGODB_URI and MONGODB_DB in the hosting environment.');
     }
   } else {
     await prepareLocalMongo(uri);

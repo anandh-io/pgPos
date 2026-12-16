@@ -7,7 +7,7 @@ import {Screen,Status,dateLabel,rupees,styles} from '../../src/ui';
 export default function MyProfile() {
   const result=useResource<Person & {photo?:string}>('/me/profile');
   const person=result.data;
-  return <Screen back title="My profile"><Status kind="profile" {...result}/>
+  return <Screen back title="My profile"><Status kind="myProfile" {...result}/>
     {person && <View style={styles.card}>
       <View style={styles.row}>
         {person.photo && <Image source={{uri:person.photo}} accessibilityLabel="My profile photo" style={{width:64,height:64,borderRadius:16}}/>}

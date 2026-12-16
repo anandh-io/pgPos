@@ -10,7 +10,7 @@ type EntryListProps={entries:Entry[];onEdit?:(entry:Entry)=>void};
 export function PaymentHistory({entries,onEdit}:EntryListProps) {
   const payments=entries.filter(entry=>['payment','paidEdit','reversal'].includes(entry.kind)).slice().reverse();
   const total=payments.reduce((sum,entry)=>sum+(entry.kind==='reversal'?-entry.amount:entry.amount),0);
-  return <View style={{gap:16}}>
+  return <View style={styles.paymentHistory}>
     {!payments.length && <Text style={styles.muted}>No entries recorded yet.</Text>}
     <View>
       {payments.map(entry=><View key={entry.id} style={styles.detailRow}>

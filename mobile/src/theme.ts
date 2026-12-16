@@ -11,8 +11,28 @@ const typeSize={label:15,body:16,value:17,heading:19,title:20,brand:23,count:33}
 
 const spread={flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:12} satisfies ViewStyle;
 
+export const mealPhotoHeight=(width:number,height:number)=>Math.round(Math.min(width-48,Math.max(184,height*0.29),274));
 export const styles = StyleSheet.create({
   frame,
+  residentSection:{gap:14,paddingVertical:8},
+  residentOverview:{paddingVertical:18,paddingHorizontal:20,gap:14},
+  peopleRow:{flexDirection:'row',alignItems:'center',padding:10,gap:14},
+  rentRow:{paddingVertical:6,borderBottomColor:c.line,borderBottomWidth:1},
+  roomRow:{flexDirection:'row',alignItems:'center',gap:10,minHeight:48,paddingVertical:8,borderBottomWidth:1,borderBottomColor:'#eee'},
+  menuDayCard:{padding:0,overflow:'hidden',gap:0},
+  menuDayBody:{padding:20,gap:10},
+  mealDeckCard:{padding:0,gap:0,borderRadius:30,overflow:'hidden'},
+  mealDeckBody:{paddingHorizontal:16,paddingVertical:11,gap:6},
+  weeklyMealRow:{flexDirection:'row',alignItems:'center',gap:14,paddingVertical:10,borderTopWidth:1,borderTopColor:c.line},
+  phonePanel:{backgroundColor:'#edf4f0',paddingHorizontal:14,paddingVertical:10,borderRadius:12,gap:3},
+  monthControl:spread,
+  foodPhoto:{width:'100%',height:156,borderRadius:14},
+  foodThumbnail:{width:56,height:56,borderRadius:12,overflow:'hidden',backgroundColor:c.pale},
+  mealDayImage:{width:'100%',height:145},
+  personPhoto:{width:64,height:72,borderRadius:14},
+  paymentHistory:{gap:16},
+
+
   receiptWebView:{flex:1,width:'100%',backgroundColor:'#f4f5f2'},
   gutters:{paddingHorizontal:layout.gutter},
   fill:{flex:1},

@@ -6,20 +6,23 @@ import {type PropertySettings} from '../src/types';
 import {Button,Chip,Field,IconButton,SaveState,Screen,Status,rupees,styles,toPaise,useSave} from '../src/ui';
 
 type Room = {floor:string;room:string;defaultRent:number;ac?:boolean};
-function Rooms({floors}:{floors:number}) {
+function Rooms() {
+  const property=useResource<PropertySettings>('/property');
+  const floors=property.data?.floors;
   const catalog = useResource<Room[]>('/rooms');
   const [editor,setEditor]=useState<{room?:Room}|null>(null);
   const [notice,setNotice]=useState('');
   return <><View style={styles.card}>
     <View style={styles.wrapSpread}><Text style={styles.h2}>Room directory</Text>
-      <Button title="Add room" icon="add" onPress={()=>{setNotice('');setEditor({});}}/></View>
+      <Button title="Add room" disabled={!floors} icon="add" onPress={()=>{setNotice('');setEditor({});}}/></View>
     <SaveState error="" saved={notice}/>
-    <Status kind="rent" count={3} {...catalog}/>
     <View style={styles.row}>{['Floor','Room','Rent','AC'].map((label,i)=><Text key={label} style={[styles.label,{flex:i===2 ? 1.7 : 1}]}>{label}</Text>)}<View style={{width:18}}/></View>
-    {catalog.data?.map(r=><Pressable key={JSON.stringify([r.floor,r.room])} accessibilityRole="button" accessibilityLabel={'Edit room '+r.room+' on floor '+r.floor}
-      style={[styles.row,{minHeight:48,paddingVertical:8,borderBottomWidth:1,borderBottomColor:'#eee'}]} onPress={()=>{setNotice('');setEditor({room:r});}}>{[r.floor,r.room,rupees(r.defaultRent),r.ac===undefined ? '—' : r.ac ? 'Yes' : 'No'].map((value,i)=><Text key={i} style={[styles.text,{flex:i===2 ? 1.7 : 1}]}>{value}</Text>)}<Ionicons name="create-outline" size={18} color="#315549"/></Pressable>)}
+    <Status error={property.error} reload={property.reload}/>
+    <Status kind="room" count={3} {...catalog}/>
+    {catalog.data?.map(r=><Pressable disabled={!floors} key={JSON.stringify([r.floor,r.room])} accessibilityRole="button" accessibilityLabel={'Edit room '+r.room+' on floor '+r.floor}
+      style={styles.roomRow} onPress={()=>{setNotice('');setEditor({room:r});}}>{[r.floor,r.room,rupees(r.defaultRent),r.ac===undefined ? '—' : r.ac ? 'Yes' : 'No'].map((value,i)=><Text key={i} style={[styles.text,{flex:i===2 ? 1.7 : 1}]}>{value}</Text>)}<Ionicons name="create-outline" size={18} color="#315549"/></Pressable>)}
     </View>
-    {editor && <RoomEditor initial={editor.room} floors={floors} onClose={()=>setEditor(null)} onSaved={message=>{
+    {editor && floors!==undefined && <RoomEditor initial={editor.room} floors={floors} onClose={()=>setEditor(null)} onSaved={message=>{
       setEditor(null);catalog.reload();setNotice(message);
     }}/>}
   </>;
@@ -84,6 +87,5 @@ function RoomEditor({initial,floors,onClose,onSaved}:{initial?:Room;floors:numbe
   </Modal>;
 }
 export default function RoomsScreen() {
-  const property = useResource<PropertySettings>('/property');
-  return <Screen title="Rooms and rates" back><Status kind="rent" count={3} {...property}/>{property.data && <Rooms floors={property.data.floors}/>}</Screen>;
+  return <Screen title="Rooms and rates" back><Rooms/></Screen>;
 }

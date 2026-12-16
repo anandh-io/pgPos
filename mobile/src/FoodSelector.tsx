@@ -7,11 +7,11 @@ import {Button,Field,Status,c,styles} from './ui';
 
 export function FoodPhoto({id}:{id:string}) {
   const photo=useResource<{image:string}>('/meal-photos/'+id);
-  return <><Status kind="photo" {...photo}/>{photo.data && <Image accessibilityLabel="Food photo" source={{uri:photo.data.image}} style={{width:'100%',height:156,borderRadius:14}}/>}</>;
+  return <><Status kind="photo" {...photo}/>{photo.data && <Image accessibilityLabel="Food photo" source={{uri:photo.data.image}} style={styles.foodPhoto}/>}</>;
 }
 export function FoodThumbnail({id}:{id:string}) {
   const photo=useResource<{image:string}>('/meal-photos/'+id);
-  return <View style={{width:56,height:56,borderRadius:12,overflow:'hidden',backgroundColor:c.pale}}>
+  return <View style={styles.foodThumbnail}>
     {photo.data && <Image accessibilityLabel="Food photo" source={{uri:photo.data.image}} style={{width:56,height:56}}/>}
   </View>;
 }
@@ -25,8 +25,8 @@ export function FoodSelector({value,onSelect}:{value:string;onSelect:(food:Food)
     <Button title={value || 'Select food'} icon="chevron-down" kind="secondary" onPress={()=>{setQuery('');setOpen(!open);}}/>
     {open && <>
       <Field autoFocus label="Search food library" placeholder="Search rice, dal…" value={query} onChangeText={setQuery}/>
-      <Status kind="inline" {...library}/>
       <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{maxHeight:260,borderWidth:1,borderColor:c.line,borderRadius:14,backgroundColor:c.white,paddingHorizontal:12}}>
+        <Status kind="foodChoice" count={4} {...library}/>
         {matches?.map((food,index)=><Pressable key={food._id} accessibilityRole="button" onPress={()=>{onSelect(food);setOpen(false);}}
           style={[styles.spread,{minHeight:52,paddingVertical:8,borderBottomWidth:index<matches.length-1 ? 1 : 0,borderBottomColor:c.line}]}>
           <Text numberOfLines={1} style={[styles.text,{flex:1}]}>{food.text}</Text>

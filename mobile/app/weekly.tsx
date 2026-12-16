@@ -84,7 +84,7 @@ export default function Weekly() {
     <DateField label="Effective date" value={day} onChange={setDay} min={today()}/>
     <Text style={styles.muted}>Add foods to the library first, then choose a day and set its Tiffin, Lunch and Dinner.</Text>
     {!!result.data?.scheduled.length && <View style={styles.wrap}>{result.data.scheduled.map(value=><Chip key={value} label={value} selected={value===day} onPress={()=>setDay(value)}/>)}</View>}
-    <Status kind="form" {...result}/>
+    <Status kind="weekly" count={7} {...result}/>
     {result.data && <Editor key={day} source={result.data} day={day} onSaved={result.reload}/>}
   </Screen>;
 }

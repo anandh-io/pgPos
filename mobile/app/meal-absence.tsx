@@ -37,10 +37,14 @@ export default function MealAbsence() {
   const close=()=>{if(!save.saving)setChoice(undefined);};
   return <Screen title="Skip my meal" back>
     <Text style={styles.text}>You can change your meal choice until four hours before service.</Text>
-    {next && times && history.data && <NextMealCard slot={next} times={times} absences={history.data}/>}
+    <Status kind="absence" busy={(!times && settings.busy) || (!history.data && history.busy)}
+      error={settings.error || history.error} reload={()=>{settings.reload();history.reload();}}/>
+    {next && times && history.data && <>
+    <NextMealCard slot={next} times={times} absences={history.data}/>
     <View style={styles.wrap}>{days.map(d=><Chip key={d} label={d===schedule?.day ? 'Today' : d===schedule?.tomorrow ? 'Tomorrow' : dateLabel(d)} selected={day===d} onPress={()=>{if(!save.saving){setSelected(d);}}}/>)}</View>
     {day && <Text style={styles.h2}>{dateLabel(day)}</Text>}
-    <Status kind="inline" {...history}/><Status kind="inline" {...settings}/><Status kind="inline" {...menu}/>
+    <Status error={menu.error} reload={menu.reload}/>
+    </>}
     {times && history.data && mealKeys.map(m=>{
       const {status,deadline}=skipWindow(day,times[m],now);
       const open=status==='Open';
@@ -49,6 +53,7 @@ export default function MealAbsence() {
       const phase=open ? 'Edit until '+deadline : status==='In progress' ? 'Serving now' : status==='Requests closed' ? 'Starting soon · Requests closed' : 'Completed';
       return <View key={m} style={[styles.card,{gap:12,backgroundColor:phaseColors[status]}]}>
         <View style={styles.wrapSpread}><Text style={styles.h2}>{names[m]}</Text><Text style={[styles.label,styles.attendanceBadge,skipped && styles.skippedBadge]}>{attendance}</Text></View>
+        {menu.busy && !menu.data && <Status kind="mealItems" busy/>}
         {menu.data && <View style={styles.fieldGroup}>
           <Text style={styles.muted}>Items served</Text>
           <Text style={styles.value}>{menu.data.meals[m] || 'Menu not available'}</Text>

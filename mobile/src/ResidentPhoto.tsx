@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {Image,Platform,View} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
+import {styles} from './theme';
 import {apiUrl,useSession} from './api';
 
 export function ResidentPhoto({id,name,size}:{id:string;name:string;size?:number}) {
@@ -23,7 +24,7 @@ export function ResidentPhoto({id,name,size}:{id:string;name:string;size?:number
     return ()=>{active=false;controller.abort();if(objectUrl)URL.revokeObjectURL(objectUrl);};
   },[url,token]);
   const source = Platform.OS==='web' ? (blob ? {uri:blob} : undefined) : {uri:url,headers:{Authorization:'Bearer '+token}};
-  return <View style={{width:size ?? 64,height:size ?? 72,borderRadius:14,overflow:'hidden',backgroundColor:'#eef1eb',alignItems:'center',justifyContent:'center'}}>
+  return <View style={[styles.personPhoto,size!==undefined && {width:size,height:size},{overflow:'hidden',backgroundColor:'#eef1eb',alignItems:'center',justifyContent:'center'}]}>
     {source && !failed ? <Image source={source} accessibilityLabel={name+' profile photo'} onError={()=>setFailed(true)} style={{width:'100%',height:'100%'}}/>
       : !failed ? <View accessible accessibilityLabel="Loading photo" style={{width:'100%',height:'100%',backgroundColor:'#e5e8e1'}}/> : <Ionicons name="person-outline" size={25} color="#64776d"/>}
   </View>;

@@ -11,6 +11,13 @@ import {useResource,useSession} from '../src/api';
 import type {Detail} from '../src/types';
 import {balanceColor,Button,Field,IconButton,MonthPicker,Row,SaveState,Screen,Status,c,dateLabel,monthLabel,monthNow,rupees,styles,toPaise,today,useSave} from '../src/ui';
 
+function RentHeading({month}:{month:string}) {
+  return <View style={styles.wrapSpread}>
+    <Text style={styles.h2}>{month===monthNow() ? 'Current month’s rent' : 'Monthly rent'}</Text>
+    <Text style={styles.muted}>{monthLabel(month)}</Text>
+  </View>;
+}
+
 function Refund({id,onSaved}:{id:string;onSaved:()=>void}) {
   const [amount,setAmount] = useState('');
   const [note,setNote] = useState('');
@@ -61,7 +68,7 @@ function ResidentDetail({person,onRefresh,initialMonth,openRent}:{openRent:boole
     ['Alternate phone',person.alternatePhone],['Emergency contact',person.emergency],['Workplace or college',person.workplace],['Notes',person.notes],
   ];
   return <>
-    <View style={{paddingVertical:18,paddingHorizontal:20,gap:14}}>
+    <View style={styles.residentOverview}>
       <View style={[styles.row,{gap:14}]}>
         {person.hasPhoto && <ResidentPhoto id={id} name={person.name} size={68}/>}
         <View style={{flex:1,gap:4}}>
@@ -112,10 +119,7 @@ function ResidentDetail({person,onRefresh,initialMonth,openRent}:{openRent:boole
       </>}
     </View>
     <View style={styles.card}>
-      <View style={styles.wrapSpread}>
-        <Text style={styles.h2}>{month===monthNow() ? 'Current month’s rent' : 'Monthly rent'}</Text>
-        <Text style={styles.muted}>{monthLabel(month)}</Text>
-      </View>
+      <RentHeading month={month}/>
       {selectedBill ? <>
         {selectedBill.balance!==0 && <View style={{alignSelf:'flex-start',backgroundColor:c.pale,borderRadius:8,paddingHorizontal:9,paddingVertical:4}}>
           <Text style={styles.label}>{selectedBill.status}</Text>
@@ -150,5 +154,5 @@ export default function Resident() {
   const now = monthNow();
   const initialMonth = typeof month==='string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && month<=now ? month : now;
   const result = useResource<Detail>('/residents/'+id);
-  return <Screen title="Resident profile" back><Status kind="profile" {...result}/>{result.data && <ResidentDetail key={id+initialMonth+(manage ?? '')} openRent={manage==='1'} initialMonth={initialMonth} person={result.data} onRefresh={result.reload}/>}</Screen>;
+  return <Screen title="Resident profile" back><Status kind="resident" heading={<RentHeading month={initialMonth}/>} {...result}/>{result.data && <ResidentDetail key={id+initialMonth+(manage ?? '')} openRent={manage==='1'} initialMonth={initialMonth} person={result.data} onRefresh={result.reload}/>}</Screen>;
 }

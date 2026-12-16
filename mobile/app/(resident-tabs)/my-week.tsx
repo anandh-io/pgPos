@@ -11,7 +11,7 @@ const names={breakfast:'Tiffin',lunch:'Lunch',dinner:'Dinner'};
 export default function ResidentWeek() {
   const report=useResource<{days:MenuDay[];photos:Record<string,string>}>('/me/weekly-menu?includePhotos=1');
   return <Screen back title="Weekly menu">
-    <Status kind="summary" count={3} {...report}/>
+    <Status kind="myWeek" count={7} {...report}/>
     {report.data?.days.map(({day,meals,photoIds})=><Pressable key={day} accessibilityRole="button"
       accessibilityLabel={[dateLabel(day),...mealKeys.map(key=>names[key]+', '+(meals[key] ?? 'Unavailable'))].join('. ')}
       style={({pressed})=>[styles.card,{backgroundColor:pressed ? c.pale : c.white}]}
@@ -24,7 +24,7 @@ export default function ResidentWeek() {
       <View>
         {mealKeys.map(key=>{
           const image=report.data?.photos[photoIds[key] ?? ''];
-          return <View key={key} style={[styles.row,{gap:14,paddingVertical:10,borderTopWidth:1,borderTopColor:c.line}]}>
+          return <View key={key} style={styles.weeklyMealRow}>
             <View style={{width:56,height:56,borderRadius:12,overflow:'hidden',backgroundColor:'#edf1ea',alignItems:'center',justifyContent:'center'}}>
               {meals[key] && image ? <Image source={{uri:image}} style={{width:'100%',height:'100%'}}/> :
                 <Ionicons name="restaurant-outline" size={20} color={c.muted}/>}

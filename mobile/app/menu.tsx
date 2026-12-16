@@ -31,7 +31,7 @@ export default function MenuScreen() {
   const mealTitle=initial==='breakfast' ? 'Tiffin' : initial[0].toUpperCase()+initial.slice(1);
   return <Screen title={editing ? 'Edit '+mealTitle : 'Menu history'} back>
     {editing ? <Text style={styles.muted}>Update only this meal. Choose a saved food from the search list.</Text> : <DateField label="Menu date" value={day} onChange={setDay} max={today()}/>}
-    <Status kind="summary" {...result}/>
+    <Status kind={editing?'editMeal':'menuHistory'} {...result}/>
     {!editing && result.data && <View style={styles.card}>{mealKeys.map(item=><Row key={item} title={item==='breakfast' ? 'Tiffin' : item[0].toUpperCase()+item.slice(1)} sub={result.data?.meals[item] ?? 'Unavailable'}/>)}</View>}
     {editing && result.data && <MealEditor initial={initial} key={day+initial} menu={result.data} onSaved={result.reload}/>}
   </Screen>;

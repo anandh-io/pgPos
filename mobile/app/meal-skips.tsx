@@ -32,53 +32,52 @@ export default function MealSkips() {
   const visible=meal==='all' ? rows : rows.filter(row=>row.meals.includes(meal));
   return <Screen title="Meal skip requests" back backLabel="Home">
     <MealDatePicker value={day} onChange={value=>{setDay(value);setMealOpen(false);}}/>
-    <Status kind="person" count={3} {...report}/>
-    {report.data && <>
-      <View style={styles.fieldGroup}>
-        <Text style={styles.label}>Meal</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel={'Meal, '+names[meal]+', '+visible.length+' requests'}
-          accessibilityState={{expanded:mealOpen}} style={[styles.input,styles.spread,mealOpen && styles.mealChoiceActive]} onPress={()=>setMealOpen(true)}>
-          <Text style={styles.value}>{names[meal]}</Text>
-          <Ionicons name={mealOpen ? 'chevron-up' : 'chevron-down'} size={17} color={c.muted}/>
-        </Pressable>
-        <Modal visible={mealOpen} transparent animationType="slide" onRequestClose={()=>setMealOpen(false)}>
-          <View style={styles.mealSheetOverlay}>
-            <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={()=>setMealOpen(false)}/>
-            <View accessibilityViewIsModal style={[styles.mealSheet,{paddingBottom:Math.max(16,insets.bottom)}]}>
-              <View style={styles.spread}>
-                <Text accessibilityRole="header" style={styles.h2}>Select meal</Text>
-                <IconButton icon="close" label="Close meal options" onPress={()=>setMealOpen(false)}/>
-              </View>
-              <ScrollView keyboardShouldPersistTaps="handled" bounces={false}>
-                {(['all',...mealKeys] as const).map(key=>{
-                  const selected=meal===key;
-                  const count=key==='all' ? rows.length : rows.filter(row=>row.meals.includes(key)).length;
-                  return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected}}
-                    accessibilityLabel={names[key]+', '+count+' requests'} onPress={()=>{setMeal(key);setMealOpen(false);}}
-                    style={({pressed})=>[styles.mealChoiceRow,selected && styles.mealChoiceActive,pressed && {backgroundColor:c.pale}]}>
-                    <View style={styles.mealChoiceMark}>
-                      {selected && <Ionicons name="checkmark-circle" size={20} color="#205344"/>}
-                    </View>
-                    <Text style={[styles.fill,selected ? styles.emphasis : styles.value]}>{names[key]}</Text>
-                    <Text style={[styles.muted,styles.mealChoiceCount]}>{count} {count===1 ? 'request' : 'requests'}</Text>
-                  </Pressable>;
-                })}
-              </ScrollView>
+    <View style={styles.fieldGroup}>
+      <Text style={styles.label}>Meal</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={'Meal, '+names[meal]+', '+visible.length+' requests'}
+        accessibilityState={{expanded:mealOpen}} style={[styles.input,styles.spread,mealOpen && styles.mealChoiceActive]} onPress={()=>setMealOpen(true)}>
+        <Text style={styles.value}>{names[meal]}</Text>
+        <Ionicons name={mealOpen ? 'chevron-up' : 'chevron-down'} size={17} color={c.muted}/>
+      </Pressable>
+      <Modal visible={mealOpen} transparent animationType="slide" onRequestClose={()=>setMealOpen(false)}>
+        <View style={styles.mealSheetOverlay}>
+          <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={()=>setMealOpen(false)}/>
+          <View accessibilityViewIsModal style={[styles.mealSheet,{paddingBottom:Math.max(16,insets.bottom)}]}>
+            <View style={styles.spread}>
+              <Text accessibilityRole="header" style={styles.h2}>Select meal</Text>
+              <IconButton icon="close" label="Close meal options" onPress={()=>setMealOpen(false)}/>
             </View>
+            <ScrollView keyboardShouldPersistTaps="handled" bounces={false}>
+              {(['all',...mealKeys] as const).map(key=>{
+                const selected=meal===key;
+                const count=key==='all' ? rows.length : rows.filter(row=>row.meals.includes(key)).length;
+                return <Pressable key={key} accessibilityRole="button" accessibilityState={{selected}}
+                  accessibilityLabel={names[key]+', '+count+' requests'} onPress={()=>{setMeal(key);setMealOpen(false);}}
+                  style={({pressed})=>[styles.mealChoiceRow,selected && styles.mealChoiceActive,pressed && {backgroundColor:c.pale}]}>
+                  <View style={styles.mealChoiceMark}>
+                    {selected && <Ionicons name="checkmark-circle" size={20} color="#205344"/>}
+                  </View>
+                  <Text style={[styles.fill,selected ? styles.emphasis : styles.value]}>{names[key]}</Text>
+                  <Text style={[styles.muted,styles.mealChoiceCount]}>{count} {count===1 ? 'request' : 'requests'}</Text>
+                </Pressable>;
+              })}
+            </ScrollView>
           </View>
-        </Modal>
-        {window && period && <Text style={styles.muted}>{period.start} – {period.end} · {window.status==='Open' ? 'Editable until '+window.deadline : window.status}</Text>}
-      </View>
-      {visible.length ? <View style={{gap:14}}>
-        <Text style={styles.emphasis}>{visible.length} {visible.length===1 ? 'resident' : 'residents'} skipping</Text>
-        {visible.map((row,index)=><View key={row.residentId} style={{gap:4}}>
-          {index>0 && <View style={[styles.divider,{marginBottom:9}]}/>}
-          <Text style={styles.h2}>{row.name ?? 'Former resident'}</Text>
-          <Text style={styles.muted}>{[row.code ?? (!row.name ? row.residentId : ''),row.floor && 'Floor '+row.floor,row.room && 'Room '+row.room].filter(Boolean).join(' · ')}</Text>
-          {meal==='all' ? row.meals.map(key=><Text key={key} style={styles.text}>{names[key]}{row.reasons?.[key] ? ' · '+row.reasons[key] : ''}</Text>) :
-            row.reasons?.[meal] && <Text style={styles.text}>{row.reasons[meal]}</Text>}
-        </View>)}
-      </View> : <Text style={styles.muted}>No requests.</Text>}
-    </>}
+        </View>
+      </Modal>
+      {meal!=='all' && <Status kind="secondaryText" {...settings}/>}
+      {window && period && <Text style={styles.muted}>{period.start} – {period.end} · {window.status==='Open' ? 'Editable until '+window.deadline : window.status}</Text>}
+    </View>
+    <Status kind="requests" {...report}/>
+    {report.data && (visible.length ? <View style={{gap:14}}>
+      <Text style={styles.emphasis}>{visible.length} {visible.length===1 ? 'resident' : 'residents'} skipping</Text>
+      {visible.map((row,index)=><View key={row.residentId} style={{gap:4}}>
+        {index>0 && <View style={[styles.divider,{marginBottom:9}]}/>}
+        <Text style={styles.h2}>{row.name ?? 'Former resident'}</Text>
+        <Text style={styles.muted}>{[row.code ?? (!row.name ? row.residentId : ''),row.floor && 'Floor '+row.floor,row.room && 'Room '+row.room].filter(Boolean).join(' · ')}</Text>
+        {meal==='all' ? row.meals.map(key=><Text key={key} style={styles.text}>{names[key]}{row.reasons?.[key] ? ' · '+row.reasons[key] : ''}</Text>) :
+          row.reasons?.[meal] && <Text style={styles.text}>{row.reasons[meal]}</Text>}
+      </View>)}
+    </View> : <Text style={styles.muted}>No requests.</Text>)}
   </Screen>;
 }
