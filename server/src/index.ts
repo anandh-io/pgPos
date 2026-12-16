@@ -165,6 +165,19 @@ async function indexWorkspace(data:typeof root,account?:string) {
     await root.counters.insertOne({_id:marker,value:1},{session});
   }));
 }
+// Older owner records used a BSON Int32 PIN. Convert once before serving requests.
+for (const collection of [root.owners, root.accounts]) {
+  const records = root.client.db(collection.dbName).collection<{_id:string;password?:number|string;passwordHash?:string;username?:string}>(collection.collectionName);
+  for await (const row of records.find({password:{$type:'int'},passwordHash:{$exists:false}},
+    {projection:{password:1}})) {
+    const value=row.password;
+    if(typeof value!=='number' || value<0 || value>9999) continue;
+    await records.updateOne({_id:row._id,password:value,passwordHash:{$exists:false}},
+      {$set:{passwordHash:passwordHash(String(value).padStart(4,'0'))},$unset:{password:'',username:''}});
+  }
+  await records.updateMany({username:{$exists:true}},{$unset:{username:''}});
+  await records.updateMany({passwordHash:{$type:'string'},password:''},{$unset:{password:''}});
+}
 await indexWorkspace(root);
 for await(const account of root.accounts.find({},{projection:{profileImage:0,passwordHash:0}}))
   if(await root.counters.findOne({_id:'phoneIndex:'+JSON.stringify(account._id)})) {
@@ -287,17 +300,20 @@ app.put('/owner/profile',async (req,res)=>{
   res.json({ok:true});
 });
 app.post('/owner/password',async (req,res)=>{
-  const {currentPassword,newPassword}=z.object({currentPassword:pin,newPassword:pin}).strict().parse(req.body);
+  const {currentPassword,newPassword,confirmPassword}=z.object({
+    currentPassword:pin,newPassword:pin,confirmPassword:pin
+  }).strict().parse(req.body);
+  if(newPassword!==confirmPassword) throw new Problem(400,'New PINs do not match.');
   const accountId=res.locals.account;
   await root.client.withSession(session=>session.withTransaction(async()=>{
     if(accountId) {
       const account=required(await root.accounts.findOne({_id:accountId},{session,projection:{passwordHash:1}}),'Owner unavailable.');
       if(!verifyPassword(currentPassword,account.passwordHash)) throw new Problem(400,'Current PIN is incorrect.');
-      await root.accounts.updateOne({_id:accountId},{$set:{passwordHash:passwordHash(newPassword)}},{session});
+      await root.accounts.updateOne({_id:accountId},{$set:{passwordHash:passwordHash(newPassword)},$unset:{password:'',username:''}},{session});
     } else {
       const owner=required(await root.owners.findOne({_id:'owner'},{session}),'Owner unavailable.');
       if(!owner.passwordHash || !verifyPassword(currentPassword,owner.passwordHash)) throw new Problem(400,'Current PIN is incorrect.');
-      await root.owners.updateOne({_id:'owner'},{$set:{password:'',passwordHash:passwordHash(newPassword)}},{session});
+      await root.owners.updateOne({_id:'owner'},{$set:{passwordHash:passwordHash(newPassword)},$unset:{password:'',username:''}},{session});
     }
   }));
   res.json({ok:true});

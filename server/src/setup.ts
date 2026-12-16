@@ -23,12 +23,12 @@ try {
     const phoneNumber=loginPhone.parse(process.env.OWNER_PHONE);
     const credentials={phoneNumber,passwordHash:passwordHash(pin.parse(process.env.OWNER_PASSWORD))};
     if(action==='owner') {
-      const result=await db.owners.updateOne({_id:'owner'},{$setOnInsert:{...credentials,password:''}},{upsert:true});
+      const result=await db.owners.updateOne({_id:'owner'},{$setOnInsert:credentials},{upsert:true});
       console.log(result.upsertedCount ? 'Owner created.' : 'Owner already exists.');
     } else {
       const id=process.argv[3];
       const result=id ? await db.accounts.updateOne({_id:id},{$set:credentials}) :
-        await db.owners.updateOne({_id:'owner'},{$set:{...credentials,password:''}});
+        await db.owners.updateOne({_id:'owner'},{$set:credentials,$unset:{password:'',username:''}});
       if(!result.matchedCount) throw new Error('Owner unavailable.');
       await db.sessions.deleteMany({account:id ?? {$exists:false},residentId:{$exists:false}});
       console.log('Owner PIN reset. Restart the API to refresh phone sign-in.');

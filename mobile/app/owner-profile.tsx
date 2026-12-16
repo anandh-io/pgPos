@@ -13,14 +13,17 @@ function PasswordForm() {
   const [open,setOpen]=useState(false);
   const [current,setCurrent]=useState('');
   const [next,setNext]=useState('');
-  function close(){setOpen(false);setCurrent('');setNext('');}
+  const [confirm,setConfirm]=useState('');
+  function close(){setOpen(false);setCurrent('');setNext('');setConfirm('');}
   return <View style={styles.card}>
     <Text style={styles.h2}>PIN</Text>
     {open ? <>
       <Field label="Current PIN" keyboardType="number-pad" maxLength={4} secureTextEntry autoComplete="current-password" value={current} onChangeText={text=>setCurrent(text.replace(/\D/g,''))}/>
       <Field label="New 4-digit PIN" keyboardType="number-pad" maxLength={4} secureTextEntry autoComplete="new-password" value={next} onChangeText={text=>setNext(text.replace(/\D/g,''))}/>
-      <Button title="Update PIN" disabled={!/^\d{4}$/.test(current) || !/^\d{4}$/.test(next) || save.saving} onPress={()=>void save.run(async()=>{
-        await call('/owner/password','POST',{currentPassword:current,newPassword:next});close();
+      <Field label="Confirm new PIN" keyboardType="number-pad" maxLength={4} secureTextEntry autoComplete="new-password" value={confirm} onChangeText={text=>setConfirm(text.replace(/\D/g,''))}/>
+      {confirm.length===4 && next!==confirm && <SaveState error="New PINs do not match." saved=""/>}
+      <Button title="Update PIN" disabled={!/^\d{4}$/.test(current) || !/^\d{4}$/.test(next) || next!==confirm || save.saving} onPress={()=>void save.run(async()=>{
+        await call('/owner/password','POST',{currentPassword:current,newPassword:next,confirmPassword:confirm});close();
       },'PIN changed')}/>
       <Button title="Cancel" kind="secondary" disabled={save.saving} onPress={close}/>
     </> : <Button title="Change PIN" kind="secondary" icon="key-outline" onPress={()=>setOpen(true)}/>}

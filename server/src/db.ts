@@ -27,7 +27,7 @@ export async function openWorkspace(client:MongoClient,workspace='',businessName
   function collection<T extends Document>(name:string):Collection<T> {
     return db.collection<T>(workspace ? 'pg_'+workspace+'_'+name : name);
   }
-  const accounts=db.collection<{_id:string;ownerName:string;businessName:string;address1?:string;address2?:string;city?:string;state?:string;username?:string;phoneNumber?:string;profileImage?:string;passwordHash:string;workspace:string}>('ownerAccounts');
+  const accounts=db.collection<{_id:string;ownerName:string;businessName:string;address1?:string;address2?:string;city?:string;state?:string;phoneNumber?:string;profileImage?:string;passwordHash:string;workspace:string}>('ownerAccounts');
   type FieldName={_id:string;name:string;updatedAt:Date};
   const fieldNames=collection<FieldName>('residentFieldNames');
   const sharedFieldNames=db.collection<FieldName>('sharedResidentFieldNames');
@@ -46,7 +46,7 @@ export async function openWorkspace(client:MongoClient,workspace='',businessName
   const floorNumbers = (await rooms.distinct('floor',{deleted:{$ne:true}})).map(Number).filter(n=>Number.isInteger(n) && n<=999);
   await settings.updateOne({_id:'property'},{$setOnInsert:{...defaults,name:businessName,floors:Math.max(1,...floorNumbers)}},{upsert:true});
   const bills = collection<Bill>('bills');
-  const owners = collection<{_id:string; password:string;username?:string;ownerName?:string;businessName?:string;address1?:string;address2?:string;city?:string;state?:string;phoneNumber?:string;profileImage?:string;passwordHash?:string}>('owners');
+  const owners = collection<{_id:string; ownerName?:string;businessName?:string;address1?:string;address2?:string;city?:string;state?:string;phoneNumber?:string;profileImage?:string;passwordHash?:string}>('owners');
   const previousContact=(await settings.findOne({_id:'property'},{projection:{contact:1}}))?.contact;
   const missingPhone={phoneNumber:{$exists:false}} as const;
   const initialPhone={$set:{phoneNumber:previousContact || placeholderPhone}};
@@ -66,7 +66,6 @@ export async function openWorkspace(client:MongoClient,workspace='',businessName
   const absences = collection<{_id:string;residentId:string;day:string;meals:string[];reasons?:Partial<Record<keyof Menu,string>>;resident?:Pick<Resident,'name'|'floor'|'room'|'residentCode'>}>("mealAbsences");
   await Promise.all([
     residents.createIndex({residentCode:1},{unique:true,sparse:true}),
-    accounts.createIndex({username:1},{unique:true,sparse:true}),
     residents.createIndex({name:1,_id:1}),
     absences.createIndex({day:1}),
     absences.createIndex({residentId:1,day:-1}),

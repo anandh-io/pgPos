@@ -5,7 +5,7 @@ import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import test from 'node:test';
 import {MongoClient} from 'mongodb';
-import {passwordHash} from './auth.js';
+import {verifyPassword} from './auth.js';
 import {monthNow,today,type Bill,type Menu} from './domain.js';
 
 const uri = process.env.TEST_MONGODB_URI;
@@ -19,6 +19,8 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
   const baseUrl = 'http://127.0.0.1:' + port;
   let token = '';
   let serverOutput = '';
+  const owners=db.collection<{_id:string;phoneNumber:string;password?:number;username?:string;passwordHash?:string}>('owners');
+  await owners.insertOne({_id:'owner',phoneNumber:'+918888888888',password:123,username:'legacy'});
   const server = spawn(process.execPath,['--import','tsx','src/index.ts'],{
     cwd:process.cwd(),env:{...process.env,MONGODB_URI:uri!,MONGODB_DB:name,PORT:port},stdio:['ignore','pipe','pipe'],
   });
@@ -40,7 +42,6 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
     assert.equal(response.status,status,JSON.stringify(body));
     return body as T;
   }
-  await db.collection('owners').insertOne({_id:'owner',phoneNumber:'8888888888',passwordHash:passwordHash(password)} as never);
   for (let attempt=0; !serverOutput.includes('API listening'); attempt++) {
     assert.ok(attempt<100 && server.exitCode === null,serverOutput || 'API startup timed out.');
     await delay(100);
@@ -49,6 +50,13 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
   const session0=await call('/login','POST',{phoneNumber:'8888888888',password});
   assert.equal(session0.firstLogin,true);
   token=session0.token;
+  const migrated=await owners.findOne({_id:'owner'});
+  assert.ok(migrated?.passwordHash && verifyPassword(password,migrated.passwordHash));
+  assert.ok(!('password' in migrated) && !('username' in migrated));
+  await call('/owner/password','POST',{currentPassword:password,newPassword:'4321',confirmPassword:'4322'},400);
+  await call('/owner/password','POST',{currentPassword:password,newPassword:'4321',confirmPassword:'4321'});
+  await call('/login','POST',{phoneNumber:'8888888888',password},401);
+  token=(await call('/login','POST',{phoneNumber:'8888888888',password:'4321'})).token;
   const id = randomUUID();
   const residentPath = '/residents/'+id;
   const year = Number(today().slice(0,4)) - (monthNow().slice(5) < '02' ? 1 : 0);
@@ -374,8 +382,8 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
     assert.deepEqual(await call('/owner/profile'),profileData);
     assert.equal((await call('/property')).contact,profileData.phoneNumber);
     assert.equal((await call('/property')).name,profileData.businessName);
-    await call('/owner/password','POST',{currentPassword:'0911',newPassword:'0042'},400);
-    await call('/owner/password','POST',{currentPassword:account.password,newPassword:'0042'});
+    await call('/owner/password','POST',{currentPassword:'0911',newPassword:'0042',confirmPassword:'0042'},400);
+    await call('/owner/password','POST',{currentPassword:account.password,newPassword:'0042',confirmPassword:'0042'});
     await call('/login','POST',{phoneNumber:profileData.phoneNumber,password:account.password},401);
     token=(await call('/login','POST',{phoneNumber:profileData.phoneNumber,password:'0042'})).token;
     assert.deepEqual(await call('/rooms'),[room]);
