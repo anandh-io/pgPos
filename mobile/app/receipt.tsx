@@ -18,7 +18,7 @@ export default function ReceiptPreview() {
   },'PDF ready'),[download.run,uri]);
   return <Screen title="Receipt" back scrollable={false}>
     <View style={[styles.receiptWebView,{maxWidth:layout.maxWidth,alignSelf:'center'}]}>
-      <ReceiptViewer uri={uri} onDownload={savePdf}/>
+      <ReceiptViewer source={{uri}} onDownload={savePdf}/>
     </View>
     {!!download.error && <View style={[styles.gutters,{paddingVertical:8}]}><Text accessibilityRole="alert" style={styles.muted}>{download.error}</Text></View>}
     <SaveState {...download}/>

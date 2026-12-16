@@ -3,12 +3,12 @@ import {WebView} from 'react-native-webview';
 import type {WebViewMessageEvent} from 'react-native-webview';
 import {styles} from './theme';
 
-export function ReceiptViewer({uri,onDownload}:{uri:string;onDownload:()=>void}) {
+export function ReceiptViewer({source,onDownload}:{source:{uri:string}|{html:string};onDownload:()=>void}) {
   function handleMessage(event:WebViewMessageEvent) {
     if(event.nativeEvent.data==='download-receipt') onDownload();
   }
   return <WebView
-    source={{uri}}
+    source={source}
     originWhitelist={['*']}
     javaScriptEnabled
     domStorageEnabled

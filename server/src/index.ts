@@ -54,28 +54,32 @@ const loginAttempts = new Map<string,{count:number; until:number}>();
 app.get('/health', (_req,res) => res.json({ok:true}));
 const escapeHtml=(value:unknown)=>String(value ?? '').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]!));
 const receiptMoney=(paise:number)=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:paise%100?2:0}).format(paise/100);
-function receiptHtml(receipt:Receipt) {
+type ReceiptDocument = Pick<Receipt,'business'|'resident'|'bill'|'month'|'issuedAt'> & {invoiceNumber?:string};
+function receiptHtml(receipt:ReceiptDocument) {
   const {business,resident,bill}=receipt;
   const addressLine=[business.address1,business.address2].filter(Boolean).map(escapeHtml).join(' · ');
   const cityLine=[business.city,business.state].filter(Boolean).map(escapeHtml).join(', ');
   const chargeItems:[string,number][]=[['Rent',bill.rent],['Electricity',bill.electricity],...bill.customCharges.map(charge=>[charge.title,charge.amount] as [string,number])];
+  const adjustment=bill.payable-chargeItems.reduce((sum,[,value])=>sum+value,0);
+  if(adjustment) chargeItems.push(['Adjustments',adjustment]);
+  const balanceEdit=bill.balance-(bill.payable-bill.collected-bill.advanceApplied);
   const charges=chargeItems.map(([title,amount])=>`<tr><td>${escapeHtml(title)}</td><td class="money">${escapeHtml(receiptMoney(amount))}</td></tr>`).join('');
   const dateLabel=(date:string)=>new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(date+'T00:00:00Z'));
   const payments=bill.entries.map(entry=>`<tr><td>${escapeHtml(dateLabel(entry.date))}</td><td>${escapeHtml(entry.method ?? (entry.kind==='reversal'?'Reversed':'Recorded'))}</td><td class="money">${entry.kind==='reversal'?'−':''}${escapeHtml(receiptMoney(entry.amount))}</td></tr>`).join('');
-  const hasPayment=bill.entries.some(entry=>entry.kind==='payment' || entry.kind==='paidEdit');
+  const hasPayment=bill.collected>0;
   const monthTitle=new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(receipt.month+'-01T00:00:00Z'));
   const issuedDate=new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeZone:'Asia/Kolkata'}).format(new Date(receipt.issuedAt));
   const title=hasPayment?'RENT RECEIPT':'RENT STATEMENT';
   const acknowledgement=hasPayment
     ? `Received with thanks from <strong>${escapeHtml(resident.name)}</strong> for <strong>${escapeHtml(monthTitle)}</strong>. Total received: <strong>${escapeHtml(receiptMoney(bill.collected))}</strong>.`
     : `Monthly rent statement for <strong>${escapeHtml(resident.name)}</strong> for <strong>${escapeHtml(monthTitle)}</strong>.`;
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="application-name" content="PgPos"><meta name="author" content="Innosify"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=4,user-scalable=yes"><title>${escapeHtml(business.businessName)} · ${escapeHtml(receipt.invoiceNumber)}</title>
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="application-name" content="PgPos"><meta name="author" content="Innosify"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=4,user-scalable=yes"><title>${escapeHtml(business.businessName)} · ${escapeHtml(receipt.invoiceNumber ?? monthTitle)}</title>
     <style>
       *{box-sizing:border-box}
       body{margin:0;background:#fff;color:#222;font:15px/1.5 Arial,Helvetica,sans-serif}
-      .actions{width:780px;margin:0 auto;padding:12px 24px;text-align:left}
+      .actions{max-width:780px;margin:0 auto;padding:12px 24px;text-align:left}
       .actions button{border:0;border-radius:6px;background:#222;color:#fff;font-size:14px;font-weight:600;padding:9px 15px}
-      .page{width:780px;margin:0 auto;padding:32px 40px}
+      .page{max-width:780px;margin:0 auto;padding:32px 40px}
       .receipt{padding:0}
       header{display:flex;justify-content:space-between;align-items:flex-start;gap:28px;margin-bottom:30px}
       .business-name{font-size:21px;line-height:1.3;font-weight:700;margin:0 0 5px}
@@ -102,7 +106,14 @@ function receiptHtml(receipt:Receipt) {
       .signature-line{height:1px;background:#555}
       .signature-label{font-size:13px;color:#444;margin:7px 0 0}
       footer{margin-top:24px;font-size:12px;color:#555}
-      @media(max-width:560px){.page{margin:0;padding:24px}.summary{width:100%}}
+      @media screen and (max-width:560px){
+        .page,.actions{padding:14px 18px}
+        header{flex-wrap:wrap;gap:14px;margin-bottom:18px}
+        .receipt-title{text-align:left;white-space:normal}
+        .business,td{overflow-wrap:anywhere}
+        .summary{width:100%}.signatures{gap:24px}
+        .money{font-size:14px}
+      }
       @media print{body{background:#fff}.actions{display:none}.page{margin:0;padding:0}.receipt{padding:0}}
     </style></head><body>
       <div class="actions"><button onclick="downloadReceipt()">Download PDF</button></div>
@@ -112,7 +123,7 @@ function receiptHtml(receipt:Receipt) {
           ${addressLine?`<p class="business-details">${addressLine}</p>`:''}
           ${cityLine?`<p class="business-details">${cityLine}</p>`:''}
           ${business.phoneNumber?`<p class="business-details">${escapeHtml(business.phoneNumber)}</p>`:''}
-        </div><div class="receipt-title"><h2>${title}</h2><div class="period">${escapeHtml(monthTitle)}</div><div class="document-meta">Receipt no. ${escapeHtml(receipt.invoiceNumber)}</div><div class="document-meta">Date: ${escapeHtml(issuedDate)}</div></div></header>
+        </div><div class="receipt-title"><h2>${title}</h2><div class="period">${escapeHtml(monthTitle)}</div>${receipt.invoiceNumber ? `<div class="document-meta">Receipt no. ${escapeHtml(receipt.invoiceNumber)}</div>` : ''}<div class="document-meta">Date: ${escapeHtml(issuedDate)}</div></div></header>
         <p class="acknowledgement">${acknowledgement}</p>
         <p class="document-meta">Resident ID: ${escapeHtml(resident.residentCode ?? '')} · Room ${escapeHtml(resident.room)} · Floor ${escapeHtml(resident.floor)} · ${escapeHtml(resident.phone)}</p>
         <h3>Monthly charges</h3><table><thead><tr><th>Description</th><th class="money">Amount</th></tr></thead><tbody>${charges}</tbody></table>
@@ -120,9 +131,10 @@ function receiptHtml(receipt:Receipt) {
         <h3>Payments received</h3><table><thead><tr><th>Date</th><th>Method</th><th class="money">Amount</th></tr></thead><tbody>${payments||'<tr><td colspan="3">No payments recorded for this month.</td></tr>'}</tbody></table>
         <section class="summary"><div class="summary-row"><span>Total received</span><strong>${escapeHtml(receiptMoney(bill.collected))}</strong></div>
           ${bill.advanceApplied?`<div class="summary-row"><span>Advance applied</span><strong>${escapeHtml(receiptMoney(bill.advanceApplied))}</strong></div>`:''}
+          ${balanceEdit?`<div class="summary-row"><span>Balance adjustment</span><strong>${escapeHtml(receiptMoney(balanceEdit))}</strong></div>`:''}
           <div class="summary-row summary-balance"><span>${bill.balance<0?'Credit balance':bill.balance>0?'Balance due':'Status'}</span><strong class="${bill.balance<0?'credit':bill.balance>0?'due':''}">${bill.balance===0?escapeHtml(bill.status):escapeHtml(receiptMoney(Math.abs(bill.balance)))}</strong></div></section>
         <section class="signatures"><div class="signature"><div class="signature-line"></div><p class="signature-label">Resident signature</p></div><div class="signature"><div class="signature-line"></div><p class="signature-label">Owner / authorised signatory</p></div></section>
-        <footer>Receipt ${escapeHtml(receipt.invoiceNumber)} · ${escapeHtml(business.businessName)}</footer>
+        <footer>${escapeHtml(business.businessName)} · ${escapeHtml(monthTitle)}</footer>
       </article></main><script>function downloadReceipt(){if(window.ReactNativeWebView){window.ReactNativeWebView.postMessage('download-receipt');return;}window.print();}</script>
     </body></html>`;
 }
@@ -254,7 +266,7 @@ app.use(async (req,res,next) => {
     if (!active || !access) throw new Problem(401,'Resident access has ended.');
     res.locals.residentId = session.residentId;
     const allowed = (req.path === '/meal-absences' && ['GET','POST'].includes(req.method))
-      || (req.method === 'GET' && ['/property','/me/profile','/me/payments','/me/weekly-menu'].includes(req.path))
+      || (req.method === 'GET' && ['/property','/me/profile','/me/payments','/me/receipt','/me/weekly-menu'].includes(req.path))
       || (req.method === 'GET' && /^\/menu\/\d{4}-\d{2}-\d{2}$/.test(req.path))
       || (req.method === 'POST' && req.path === '/logout');
     if (!allowed) throw new Problem(403,'Owner access required.');
@@ -589,6 +601,35 @@ app.put('/residents/:id/bills/:month', async (req,res) => {
     return summarize([bill])[0];
   }));
 });
+async function receiptDetails(person:Resident,bill:Bill,accountId?:string,session?:ClientSession) {
+  const summary=summarize([bill])[0];
+  const account=accountId ? await root.accounts.findOne({_id:accountId},{session}) : null;
+  const legacyOwner=accountId ? null : await root.owners.findOne({_id:'owner'},{session});
+  const property=await db.settings.findOne({_id:'property'},{session});
+  const businessName=account?.businessName ?? property?.name ?? legacyOwner?.businessName ?? 'PgPos';
+  return {
+    business:{ownerName:account?.ownerName ?? legacyOwner?.ownerName,businessName,address1:account?.address1 ?? legacyOwner?.address1,address2:account?.address2 ?? legacyOwner?.address2,city:account?.city ?? legacyOwner?.city,state:account?.state ?? legacyOwner?.state,phoneNumber:account?.phoneNumber ?? legacyOwner?.phoneNumber ?? property?.contact,profileImage:account?.profileImage ?? legacyOwner?.profileImage},
+    resident:{residentCode:person.residentCode,name:person.name,phone:person.phone,room:bill.room,floor:bill.floor},
+    bill:{rent:bill.rent,electricity:bill.electricity,customCharges:(bill.customCharges ?? []).map(({title,amount})=>({title,amount})),payable:summary.payable,collected:summary.collected,advanceApplied:summary.advanceApplied,balance:summary.balance,status:summary.status,
+      entries:bill.entries.filter(entry=>['payment','paidEdit','reversal'].includes(entry.kind)).map(({id,kind,amount,date,method})=>({id,kind,amount,date,method}))}};
+}
+
+// A resident preview reads the current bill without creating or replacing a public share.
+app.get('/me/receipt',async(req,res)=>{
+  const residentId=res.locals.residentId;
+  if(!residentId) throw new Problem(403,'Sign in as a resident.');
+  const {month:billingMonth}=z.object({month}).strict().parse(req.query);
+  const person=required(await db.residents.findOne({_id:residentId}),'Resident unavailable.');
+  if(billingMonth<person.moveIn.slice(0,7) || billingMonth>monthNow()) throw new Problem(404,'Receipt unavailable.');
+  const bill=required(await db.bills.findOne({residentId,month:billingMonth}),'No bill for this month.');
+  const existing=await root.receipts.findOne({workspace:res.locals.account ?? 'owner',residentId,month:billingMonth},
+    {projection:{invoiceNumber:1,issuedAt:1}});
+  const details=await receiptDetails(person,bill,res.locals.account);
+  const html=receiptHtml({...details,month:billingMonth,invoiceNumber:existing?.invoiceNumber,
+    issuedAt:existing?.issuedAt ?? new Date().toISOString()});
+  res.json({html,statement:details.bill.collected<=0});
+});
+
 app.post('/residents/:id/bills/:month/receipt',async(req,res)=>{
   const billingMonth=month.parse(req.params.month);
   const workspace=res.locals.account ?? 'owner';
@@ -598,21 +639,11 @@ app.post('/residents/:id/bills/:month/receipt',async(req,res)=>{
       const existing=await root.receipts.findOne({workspace,residentId:req.params.id,month:billingMonth},{session});
       const person=required(await db.residents.findOne({_id:req.params.id},{session}),'Resident unavailable.');
       const bill=required(await db.bills.findOne({residentId:person._id,month:billingMonth},{session}),'Add the monthly rent entry before generating a receipt.');
-      const summary=summarize([bill])[0];
-      const [account,legacyOwner,property]=await Promise.all([
-        res.locals.account ? root.accounts.findOne({_id:res.locals.account},{session}) : null,
-        res.locals.account ? null : root.owners.findOne({_id:'owner'},{session}),
-        db.settings.findOne({_id:'property'},{session}),
-      ]);
       const counter=existing ? null : await root.counters.findOneAndUpdate({_id:'receiptInvoice'},{$inc:{value:1}},{session,upsert:true,returnDocument:'after'});
       const id=existing?existing._id:randomBytes(24).toString('hex');
-      const businessName=account?.businessName ?? property?.name ?? legacyOwner?.businessName ?? 'PgPos';
       const origin = process.env.RENDER_EXTERNAL_URL || (process.env.VERCEL ? `https://${req.get('host')}` : `${req.protocol}://${req.get('host')}`);
       const receipt:Receipt={_id:id,workspace,residentId:person._id,month:billingMonth,invoiceNumber:existing?.invoiceNumber ?? 'PGP-'+String(counter!.value).padStart(6,'0'),issuedAt:existing?.issuedAt ?? new Date().toISOString(),shareUrl:existing?.shareUrl ?? `${origin}/api/receipt/${id}`,
-        business:{ownerName:account?.ownerName ?? legacyOwner?.ownerName,businessName,address1:account?.address1 ?? legacyOwner?.address1,address2:account?.address2 ?? legacyOwner?.address2,city:account?.city ?? legacyOwner?.city,state:account?.state ?? legacyOwner?.state,phoneNumber:account?.phoneNumber ?? legacyOwner?.phoneNumber ?? property?.contact,profileImage:account?.profileImage ?? legacyOwner?.profileImage},
-        resident:{residentCode:person.residentCode,name:person.name,phone:person.phone,room:person.room,floor:person.floor},
-        bill:{rent:bill.rent,electricity:bill.electricity,customCharges:(bill.customCharges ?? []).map(({title,amount})=>({title,amount})),payable:summary.payable,collected:summary.collected,advanceApplied:summary.advanceApplied,balance:summary.balance,status:summary.status,
-          entries:bill.entries.filter(entry=>['payment','paidEdit','reversal'].includes(entry.kind)).map(({id,kind,amount,date,method})=>({id,kind,amount,date,method}))}};
+        ...await receiptDetails(person,bill,res.locals.account,session)};
       if(existing) await root.receipts.replaceOne({_id:existing._id},receipt,{session});
       else await root.receipts.insertOne(receipt,{session});
       return receipt;

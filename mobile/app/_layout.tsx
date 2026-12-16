@@ -39,7 +39,7 @@ function Navigation() {
       <Stack.Screen name="bill"/><Stack.Screen name="rent-management"/>
       <Stack.Screen name="receipt"/>
     </Stack.Protected>
-    <Stack.Protected guard={Boolean(token) && role==='resident'}><Stack.Screen name="(resident-tabs)"/><Stack.Screen name="meal-day"/><Stack.Screen name="meal-absence"/></Stack.Protected>
+    <Stack.Protected guard={Boolean(token) && role==='resident'}><Stack.Screen name="(resident-tabs)"/><Stack.Screen name="my-receipt"/><Stack.Screen name="meal-day"/><Stack.Screen name="meal-absence"/></Stack.Protected>
   </Stack>{token && firstLogin && <FirstLoginTour/>}</>;
 }
 export default function Layout() {

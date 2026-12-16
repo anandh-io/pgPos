@@ -219,6 +219,8 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
     assert.deepEqual(await call('/meal-absences'),[]);
     assert.equal((await call('/me/profile'))._id,secondId);
     assert.deepEqual(await call('/me/payments'),[]);
+    await call('/me/receipt?month='+january,'GET',undefined,404);
+    await call('/me/receipt?month='+january+'&residentId='+id,'GET',undefined,400);
     token = ownerToken;
     const submissions=await call('/meal-absence-report?day='+skipDay);
     assert.equal(submissions.length,1);
@@ -321,6 +323,37 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
     assert.deepEqual(selected.bill,history[0]);
     assert.equal((await call('/me/payments?month='+earlier)).bill,null);
     token=ownerToken;
+  });
+  await t.test('private monthly receipts use the session and leave shared receipts unchanged',async()=>{
+    const ownerToken=token;
+    const path='/me/receipt?month=';
+    await call(path+january,'GET',undefined,403);
+    const shares=db.collection('receiptShares');
+    const before=await shares.countDocuments();
+    const residentToken=(await call('/login','POST',{phoneNumber:profile.phone,password:'1234'})).token;
+    try {
+      token=residentToken;
+      await call(path+(year-1)+'-12','GET',undefined,404);
+      await call(path+'2999-01','GET',undefined,404);
+      await call(path+'bad','GET',undefined,400);
+      await call(billPath+'/receipt','POST',{},403);
+      const paid=await call(path+january);
+      assert.equal(paid.statement,false);
+      assert.match(paid.html,/RENT RECEIPT/);
+      assert.match(paid.html,/Download PDF/);
+      assert.ok(paid.html.includes(profile.name));
+      assert.ok(!paid.html.includes(profile.aadhaar));
+      assert.equal((await call(path+february)).statement,true);
+      assert.equal(await shares.countDocuments(),before);
+      token=ownerToken;
+      const issued=await call(billPath+'/receipt','POST',{},201);
+      const snapshot=await shares.findOne({_id:issued._id});
+      token=residentToken;
+      const copy=await call(path+january);
+      assert.ok(copy.html.includes(issued.invoiceNumber));
+      assert.ok(!copy.html.includes(issued._id));
+      assert.deepEqual(await shares.findOne({_id:issued._id}),snapshot);
+    } finally {token=ownerToken;}
   });
   await t.test('dated override and new weekly schedule preserve earlier dates', async()=>{
     const day = today();

@@ -365,21 +365,16 @@ const shapes = {
     </View>
   ),
   payments: () => (
-    <>
-      <View style={s.card}>
-        <Title />
-        <Amount height={42} />
-        <Amount height={42} />
-        <View style={s.divider} />
-        <Amount height={42} />
-      </View>
-      <View style={[s.card, s.paymentHistory]}>
-        <View style={s.detailRow}>
-          <Amount />
-        </View>
-        <Amount height={31} />
-      </View>
-    </>
+    <View style={s.paymentHistory}>
+      <Line width="30%" />
+      <Line width="45%" height={48} />
+      <Block height={7} />
+      <Amount height={42} />
+      <Action />
+      <Title />
+      <Amount height={48} />
+      <Amount height={48} />
+    </View>
   ),
   manageRent: () => (
     <>
