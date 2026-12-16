@@ -55,14 +55,13 @@ function ResidentDetail({person,onRefresh,initialMonth,openRent}:{openRent:boole
   ] : [{status:'active' as const,start:person.moveIn}];
   const currentStatusPeriod=statusHistory[statusHistory.length-1];
   const details = [
-    ['Login password (DDMMYYYY)',person.moveIn.split('-').reverse().join('')],
-    ['Permanent address',person.address],['Aadhaar',person.aadhaarLast4 ? 'Ending in '+person.aadhaarLast4 : undefined],
+    ['Permanent address',person.address],['Aadhaar number',person.aadhaar?.match(/.{4}/g)?.join(' ') ?? 'Full number not recorded'],
     ['Occupation',person.occupation],['Emergency number',person.emergencyPhone],
     ['Move-in',dateLabel(person.moveIn)],['Move-out',person.moveOut ? dateLabel(person.moveOut) : undefined],['Default monthly rent',rupees(person.defaultRent)],
     ['Alternate phone',person.alternatePhone],['Emergency contact',person.emergency],['Workplace or college',person.workplace],['Notes',person.notes],
   ];
   return <>
-    <View style={[styles.card,{paddingVertical:18,gap:14}]}>
+    <View style={{paddingVertical:18,paddingHorizontal:20,gap:14}}>
       <View style={[styles.row,{gap:14}]}>
         {person.hasPhoto && <ResidentPhoto id={id} name={person.name} size={68}/>}
         <View style={{flex:1,gap:4}}>
@@ -71,7 +70,7 @@ function ResidentDetail({person,onRefresh,initialMonth,openRent}:{openRent:boole
           <Text style={styles.muted}>{moved ? 'Inactive since ' : 'Active since '}{dateLabel(currentStatusPeriod.start)}{person.bed ? ' · Bed '+person.bed : ''}</Text>
         </View>
       </View>
-      <ResidentLoginId value={person.loginUsername ?? person.residentCode}/>
+      <ResidentLoginId value={person.phone}/>
       <Pressable accessibilityRole="button" accessibilityLabel={'Call '+person.name+' at '+person.phone}
         style={({pressed})=>[styles.spread,{minHeight:48,backgroundColor:pressed ? c.pale : c.white}]}
         onPress={async()=>{
@@ -85,15 +84,18 @@ function ResidentDetail({person,onRefresh,initialMonth,openRent}:{openRent:boole
       {!!callError && <Text accessibilityRole="alert" style={styles.muted}>{callError}</Text>}
       <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
       <View style={{flexGrow:1,flexBasis:120}}>
-      <Button title="Edit profile" kind="secondary" icon="create-outline" onPress={()=>router.push({pathname:'/profile',params:{id}})}/>
+      <Button title="Edit" kind="secondary" icon="create-outline" onPress={()=>router.push({pathname:'/profile',params:{id}})}/>
       </View>
       <View style={{flexGrow:1,flexBasis:120}}>
-        <Button kind="secondary" title={expanded ? 'Hide details' : 'View details'} icon={expanded ? 'chevron-up' : 'chevron-down'} onPress={()=>setExpanded(value=>!value)}/>
+        <Button kind="secondary" title={expanded ? 'Hide details' : 'View'} icon={expanded ? 'chevron-up' : 'chevron-down'} onPress={()=>setExpanded(value=>!value)}/>
       </View>
       </View>
       <SaveState {...save}/>
       {expanded && <>
       {details.filter(([,value])=>Boolean(value)).map(([label,value])=><View key={label} style={styles.detailRow}><Text style={styles.muted}>{label}</Text><Text selectable style={styles.value}>{value}</Text></View>)}
+      {person.customFields?.map(({name,value})=><View key={name} style={styles.detailRow}>
+        <Text style={styles.muted}>{name}</Text><Text selectable style={styles.value}>{value}</Text>
+      </View>)}
       <View style={styles.detailRow}>
         <Text style={styles.emphasis}>Status history</Text>
         {statusHistory.map((period,index)=><Text key={index} style={styles.value}>{period.status==='active'?'Active':'Inactive'} · {dateLabel(period.start)}{period.end?' – '+dateLabel(period.end):' · current'}</Text>)}

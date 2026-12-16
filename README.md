@@ -12,7 +12,7 @@ An owner-only Expo app for Annapurana PG in Taramani, Chennai. The three tabs ar
 
 From the project root, run `cd server` and `node --import tsx src/index.ts`. With the default loopback URI, PgPos reuses MongoDB on port 27017 or starts the installed project-local binary and initializes a single-node replica set. Local data persists in `server/.local/data`. If using a fresh checkout, provide `mongod` on PATH or install it in `server/.local/bin/`. For Atlas, set `MONGODB_URI` and `MONGODB_DB` in `server/.env` before starting the backend.
 
-A fresh database needs an owner. Set `OWNER_USERNAME` and `OWNER_PASSWORD` in `.env`, then run `node --import tsx src/setup.ts owner` from `server/` once. For the local `annapurana_demo` database, `node --import tsx src/setup.ts seed` loads the fictional profiles.
+A fresh database needs an owner. Set `OWNER_PHONE` and `OWNER_PASSWORD` in `.env`, then run `node --import tsx src/setup.ts owner` from `server/` once. For the local `annapurana_demo` database, `node --import tsx src/setup.ts seed` loads the fictional profiles.
 
 ## Optional Docker setup
 
@@ -36,12 +36,14 @@ npm ci
 cp .env.example .env
 ```
 
-Set a private `OWNER_PASSWORD` of 12–256 characters in `server/.env`. The default username is `owner`. The install uses the checked-in lockfile.
+Set `OWNER_PHONE` and a private four-digit `OWNER_PASSWORD` in `server/.env`. Keep leading zeros. The install uses the checked-in lockfile.
 
 ```bash
 npm run owner
 npm run dev
 ```
+
+Before upgrading, stop the API and set a unique phone and four-digit PIN for each existing owner in the environment. Run `node --import tsx src/setup.ts reset-owner` from `server/` for the original owner or append the ownerAccounts document ID for a registered owner. Restart the API after setup. Duplicate active phone numbers block sign-in until corrected. Changing the owner contact number also changes the sign-in number.
 
 The owner command creates the single account once. The password is hashed with scrypt and a random salt. When the account exists, the command leaves its credentials as created. The API listens on port 4000 and exposes `GET /health` for connectivity checks.
 
@@ -79,7 +81,7 @@ The seed command accepts only the dedicated demo database on localhost. It adds 
 
 - The phone stores the bearer session in Expo SecureStore. The API stores a hash of the token with a 30-day expiration. Signing out revokes the session.
 - Resident photos are resized on the phone and stored inside private MongoDB resident documents. The profile API serves photo bytes through an authenticated endpoint. No public photo folder is required. Protect database access and backups, and use HTTPS for real resident data. The HTTP URLs above are for local development.
-- ID verification records the selected type, status and verification date. Aadhaar is optional.
+- ID verification records the selected type, status and verification date. Residents sign in with their phone and the last four Aadhaar digits. The owner enters all 12 digits. The database stores the full number in plain text, and the owner can view it on the resident profile. Earlier PINs and partial numbers cannot recover the full number. Enter it once when editing those profiles.
 - All amounts are integer paise. Floor and room are copied onto each monthly bill and can be corrected on that bill. Existing receipts remain visible when the owner edits monthly totals.
 - Collection totals are by **bill month** and are net of reversals. A receipt keeps its actual payment date. Advances are recorded separately, and their application reduces the balance without increasing collections. Each month is independent. The owner can edit its payable, paid amount and balance, including a negative credit.
 - The regular weekly menu is versioned by its effective date. A date-specific change takes precedence for the selected meal. Historical dates resolve from the schedule and override applicable to that date. Calendar boundaries use Asia/Kolkata.

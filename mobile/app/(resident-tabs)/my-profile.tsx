@@ -5,7 +5,7 @@ import type {Person} from '../../src/types';
 import {Screen,Status,dateLabel,rupees,styles} from '../../src/ui';
 
 export default function MyProfile() {
-  const result=useResource<Person & {photo?:string;loginUsername:string}>('/me/profile');
+  const result=useResource<Person & {photo?:string}>('/me/profile');
   const person=result.data;
   return <Screen back title="My profile"><Status kind="profile" {...result}/>
     {person && <View style={styles.card}>
@@ -13,7 +13,7 @@ export default function MyProfile() {
         {person.photo && <Image source={{uri:person.photo}} accessibilityLabel="My profile photo" style={{width:64,height:64,borderRadius:16}}/>}
         <View style={styles.fill}><Text style={styles.h2}>{person.name}</Text><Text style={styles.text}>Room {person.room} · Floor {person.floor}</Text></View>
       </View>
-      <ResidentLoginId value={person.loginUsername}/>
+      <ResidentLoginId value={person.phone}/>
       {[
         ['Mobile number',person.phone],['Bed',person.bed],['Date of joining',dateLabel(person.moveIn)],
         ['Monthly rent',rupees(person.defaultRent)],['Address',person.address],['Emergency number',person.emergencyPhone],['Occupation',person.occupation],

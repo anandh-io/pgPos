@@ -48,14 +48,15 @@ export default function RentManagement() {
         <Button title={bill?'Edit rent':'Add rent'} icon="create-outline" disabled={!bill&&!canAdd} onPress={()=>setSheet('rent')}/>
       </View>
 
-      <View style={styles.card}>
+      <View style={{gap:14,paddingVertical:8}}>
         <Text style={styles.h2}>Entries</Text>
         {bill ? <PaymentHistory entries={bill.entries} onEdit={setEditingEntry}/> :
           <Text style={styles.muted}>Save the rent details before recording a payment.</Text>}
         {bill && <Button title="Add payment" kind="secondary" icon="add" onPress={()=>setSheet('payment')}/>}
       </View>
 
-      {bill && <View style={styles.card}>
+      {bill && <View style={{gap:14,paddingVertical:8}}>
+        <View style={styles.divider}/>
         <Text style={styles.h2}>Monthly summary</Text>
         <ChargeLine label="Total payable" amount={bill.payable}/>
         <ChargeLine label="Total paid" amount={bill.collected}/>

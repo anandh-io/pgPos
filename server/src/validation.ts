@@ -19,9 +19,13 @@ export const photo = z.string().max(1_500_000).regex(/^data:image\/(jpeg|png|web
     return header.toString('ascii',0,4) === 'RIFF' && header.toString('ascii',8,12) === 'WEBP';
   },'Choose a JPEG, PNG or WebP photo.');
 const phone = z.string().trim().regex(/^\+?[\d -]{8,19}$/).refine(value=>/^\+?\d{8,15}$/.test(value.replace(/[ -]/g,'')),'Enter a valid mobile number.');
+export const pin = z.string().regex(/^\d{4}$/,'Enter exactly four digits.');
+export const loginPhone = phone.transform(value=>value.replace(/[+ -]/g,'').replace(/^91(?=\d{10}$)/,''));
 export const profile = z.object({
-  name:label, phone, photo:photo.optional(),
-  aadhaarLast4:z.string().regex(/^\d{4}$/).optional(), emergencyPhone:phone.optional(), occupation:z.enum(['Work','Student','Others']).optional(),
+  customFields:z.array(z.object({name:label,value:reason})).refine(fields=>
+    new Set(fields.map(field=>field.name.toLowerCase())).size===fields.length,'Use a different name for each custom field.').optional(),
+  name:label, phone:loginPhone, photo:photo.optional(),
+  aadhaar:z.string().regex(/^\d{12}$/,'Enter the 12-digit Aadhaar number.').optional(), emergencyPhone:phone.optional(), occupation:z.enum(['Work','Student','Others']).optional(),
   address:reason, idType:z.enum(['Aadhaar (voluntary)','Voter ID','Driving licence','Passport','Other']).default('Other'),
   idStatus:z.enum(['Pending','Verified']).default('Pending'), verifiedOn:date.optional(),
   floor:label, room:label, moveIn:date, defaultRent:money.optional(), advance:money,

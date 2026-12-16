@@ -7,7 +7,7 @@ export const apiUrl = Platform.OS === "web" ? "/api" : (process.env.EXPO_PUBLIC_
 const sessionKey = 'annapurana-owner';
 type Role = 'owner'|'resident';
 type Call = <T>(path:string, method?:string, data?:unknown) => Promise<T>;
-const Session = createContext<{role:Role;token:string|null; ready:boolean; call:Call; signIn:(username:string,password:string)=>Promise<void>; signOut:()=>Promise<void>} | null>(null);
+const Session = createContext<{role:Role;token:string|null; ready:boolean; call:Call; signIn:(phoneNumber:string,password:string)=>Promise<void>; signOut:()=>Promise<void>} | null>(null);
 export const useSession = () => {
   const value = useContext(Session);
   if (!value) throw new Error('Session provider missing.');
@@ -48,8 +48,8 @@ export function SessionProvider({children}:{children:ReactNode}) {
       throw error;
     }
   },[clear,token]);
-  async function signIn(username:string,password:string) {
-    const result = await request<{token:string;role:Role}>('/login','POST',{username,password});
+  async function signIn(phoneNumber:string,password:string) {
+    const result = await request<{token:string;role:Role}>('/login','POST',{phoneNumber,password});
     await SecureStore.setItemAsync(sessionKey,result.role==='resident' ? 'resident:'+result.token : result.token);
     setRole(result.role);setToken(result.token);
   }

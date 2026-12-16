@@ -6,7 +6,7 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {errorMessage,useResource,useSession} from '../../src/api';
 import {ResidentPhoto} from '../../src/ResidentPhoto';
 import type {Paged,Person,PropertySettings} from '../../src/types';
-import {Button,Empty,Field,Screen,Status,c,dateLabel,layout,styles} from '../../src/ui';
+import {Button,Field,Screen,Status,c,dateLabel,layout,styles} from '../../src/ui';
 
 import {FloorRoomFilters} from '../../src/FloorRoomFilters';
 
@@ -78,7 +78,7 @@ export default function People() {
       ItemSeparatorComponent={()=><View style={{height:9}}/>}
       renderItem={({item})=><Pressable accessibilityRole="button" accessibilityLabel={item.name+(status==='moved' ? ', inactive' : '')+', floor '+item.floor+', room '+item.room}
         onPress={()=>router.push({pathname:'/resident',params:{id:item._id}})}
-        style={({pressed})=>[styles.card,styles.row,{padding:10,gap:14,borderRadius:19,backgroundColor:pressed ? c.pale : status==='moved' ? '#f6f4ef' : '#fff'}]}>
+        style={({pressed})=>[styles.row,{padding:10,gap:14,backgroundColor:pressed ? c.pale : 'transparent'}]}>
         <ResidentPhoto id={item._id} name={item.name}/>
         <View style={{flex:1,gap:6}}>
           <Text style={styles.emphasis}>{item.name}</Text>
@@ -94,6 +94,6 @@ export default function People() {
         <Ionicons name="chevron-forward" size={18} color={c.muted}/>
       </Pressable>}
       ListFooterComponent={<Status kind="person" count={3} busy={busy} error={error} reload={load}/>}
-      ListEmptyComponent={!busy && !error ? <Empty text={term || floor || room ? 'No residents match these filters.' : 'No residents in this group.'}/> : null}/>
+      ListEmptyComponent={!busy && !error ? <Text style={styles.muted}>{term || floor || room ? 'No residents match these filters.' : 'No residents in this group.'}</Text> : null}/>
   </Screen>;
 }

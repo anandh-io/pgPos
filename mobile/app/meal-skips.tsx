@@ -7,7 +7,7 @@ import {skipWindow} from '../src/mealWindow';
 import {mealKeys,type PropertySettings} from '../src/types';
 import {Ionicons} from '@expo/vector-icons';
 import {MealDatePicker} from '../src/MealDatePicker';
-import {Empty,IconButton,Screen,Status,c,styles,today} from '../src/ui';
+import {IconButton,Screen,Status,c,styles,today} from '../src/ui';
 
 type Meal = typeof mealKeys[number];
 type Submission = {residentId:string;name?:string;code?:string;room?:string;floor?:string;meals:Meal[];reasons?:Partial<Record<Meal,string>>};
@@ -67,19 +67,18 @@ export default function MealSkips() {
             </View>
           </View>
         </Modal>
+        {window && period && <Text style={styles.muted}>{period.start} – {period.end} · {window.status==='Open' ? 'Editable until '+window.deadline : window.status}</Text>}
       </View>
-      {window && period && <View style={{gap:4}}>
-        <Text style={styles.h2}>{visible.length} skipping · {meal==='all' ? 'All meals' : names[meal]}</Text>
-        <Text style={styles.muted}>{period.start} – {period.end} · {window.status==='Open' ? 'Editable until '+window.deadline : window.status}</Text>
-      </View>}
-      {visible.length ? <View style={styles.card}>
+      {visible.length ? <View style={{gap:14}}>
+        <Text style={styles.emphasis}>{visible.length} {visible.length===1 ? 'resident' : 'residents'} skipping</Text>
         {visible.map((row,index)=><View key={row.residentId} style={{gap:4}}>
           {index>0 && <View style={[styles.divider,{marginBottom:9}]}/>}
           <Text style={styles.h2}>{row.name ?? 'Former resident'}</Text>
           <Text style={styles.muted}>{[row.code ?? (!row.name ? row.residentId : ''),row.floor && 'Floor '+row.floor,row.room && 'Room '+row.room].filter(Boolean).join(' · ')}</Text>
-          {row.meals.filter(key=>meal==='all' || key===meal).map(key=><Text key={key} style={styles.text}>{names[key]}{row.reasons?.[key] ? ' · '+row.reasons[key] : ''}</Text>)}
+          {meal==='all' ? row.meals.map(key=><Text key={key} style={styles.text}>{names[key]}{row.reasons?.[key] ? ' · '+row.reasons[key] : ''}</Text>) :
+            row.reasons?.[meal] && <Text style={styles.text}>{row.reasons[meal]}</Text>}
         </View>)}
-      </View> : <Empty text={meal==='all' ? 'No requests for this day.' : 'No requests for '+names[meal].toLowerCase()+' on this day.'}/>}
+      </View> : <Text style={styles.muted}>No requests.</Text>}
     </>}
   </Screen>;
 }

@@ -3,15 +3,11 @@ import {readFile} from 'node:fs/promises';
 import type {Resident} from './domain.js';
 import {randomUUID} from 'node:crypto';
 import {connect,openWorkspace} from './db.js';
-import {placeholderPhone} from './property.js';
+import {loginPhone,pin} from './validation.js';
 import {passwordHash} from './auth.js';
 import {monthNow, today} from './domain.js';
 
 const action = process.argv[2];
-const demoOwner = process.env.MONGODB_DB==='annapurana_demo' && process.env.OWNER_USERNAME==='demo' && process.env.OWNER_PASSWORD==='demo';
-if (action === 'owner' && !demoOwner && (!process.env.OWNER_USERNAME || !/^[^|]{1,100}$/.test(process.env.OWNER_USERNAME.trim()) || (process.env.OWNER_PASSWORD?.length ?? 0) < 12 || (process.env.OWNER_PASSWORD?.length ?? 0) > 256)) {
-  throw new Error('Set OWNER_USERNAME and an OWNER_PASSWORD of 12–256 characters in server/.env.');
-}
 if (action === 'seed') {
   const uri = process.env.MONGODB_URI ?? '';
   const local = /^mongodb:\/\/(localhost|127\.0\.0\.1)(:\d+)?(?:[/?]|$)/.test(uri);
@@ -23,10 +19,20 @@ if (action === 'seed') {
 }
 const db = await connect();
 try {
-  if (action === 'owner') {
-    const credentials = demoOwner ? {username:'demo',password:'demo'} : {password:process.env.OWNER_USERNAME!.trim() + '|' + passwordHash(process.env.OWNER_PASSWORD!)};
-    const result = await db.owners.updateOne({_id:'owner'},{$setOnInsert:{...credentials,phoneNumber:placeholderPhone}},{upsert:true});
-    console.log(result.upsertedCount ? 'Owner created.' : 'Owner already exists.');
+  if (action === 'owner' || action === 'reset-owner') {
+    const phoneNumber=loginPhone.parse(process.env.OWNER_PHONE);
+    const credentials={phoneNumber,passwordHash:passwordHash(pin.parse(process.env.OWNER_PASSWORD))};
+    if(action==='owner') {
+      const result=await db.owners.updateOne({_id:'owner'},{$setOnInsert:{...credentials,password:''}},{upsert:true});
+      console.log(result.upsertedCount ? 'Owner created.' : 'Owner already exists.');
+    } else {
+      const id=process.argv[3];
+      const result=id ? await db.accounts.updateOne({_id:id},{$set:credentials}) :
+        await db.owners.updateOne({_id:'owner'},{$set:{...credentials,password:''}});
+      if(!result.matchedCount) throw new Error('Owner unavailable.');
+      await db.sessions.deleteMany({account:id ?? {$exists:false},residentId:{$exists:false}});
+      console.log('Owner PIN reset. Restart the API to refresh phone sign-in.');
+    }
   } else if (action === 'seed') {
     const demoPhoto = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XWioAAAAASUVORK5CYII=';
     const names = ['Kavya Raman','Nila Kumar','Maya Das','Asha Nair','Tara Rao',
@@ -40,13 +46,14 @@ try {
       return 'data:image/jpeg;base64,'+bytes.toString('base64');
     }));
     await db.client.withSession(session => session.withTransaction(async () => {
+      await db.counters.deleteOne({_id:'phoneIndex:null'},{session});
       for (const [i,name] of names.entries()) {
         const id = 'demo-' + i;
         const floor = String(2+Math.floor(i/10));
         const room = String(Number(floor)*100+1+i%10);
         const moveIn = new Date(Date.now()-(30+i)*86400000).toISOString().slice(0,10);
         const number = (prefix:string)=>prefix+String(i).padStart(3,'0');
-        const details = {bed:i%2 ? 'B' : 'A',alternatePhone:number('0000001'),
+        const details = {aadhaarLast4:number('0'),bed:i%2 ? 'B' : 'A',alternatePhone:number('0000001'),
           emergency:'Family contact · '+number('0000002'),workplace:['Marina Demo College','Coral Demo Labs','Lotus Demo Studio'][i%3],
           notes:'Fictional resident for directory testing.'};
         const profile:Resident = {_id:id,name,phone:number('0000000'),photo:portraits[i],

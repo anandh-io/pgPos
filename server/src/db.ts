@@ -23,6 +23,9 @@ export async function openWorkspace(client:MongoClient,workspace='',businessName
     return db.collection<T>(workspace ? 'pg_'+workspace+'_'+name : name);
   }
   const accounts=db.collection<{_id:string;ownerName:string;businessName:string;address1?:string;address2?:string;city?:string;state?:string;username?:string;phoneNumber?:string;profileImage?:string;passwordHash:string;workspace:string}>('ownerAccounts');
+  type FieldName={_id:string;name:string;updatedAt:Date};
+  const fieldNames=collection<FieldName>('residentFieldNames');
+  const sharedFieldNames=db.collection<FieldName>('sharedResidentFieldNames');
   const residents = collection<Resident>('residents');
   const rooms = collection<{_id:string;floor:string;room:string;defaultRent:number;ac?:boolean;deleted?:boolean}>('rooms');
   // Keep the most recent resident's rate as the initial default for legacy rooms.
@@ -66,7 +69,7 @@ export async function openWorkspace(client:MongoClient,workspace='',businessName
     sessions.createIndex({expires:1},{expireAfterSeconds:0}),
     receipts.createIndex({workspace:1,residentId:1,month:1},{unique:true}),
   ]);
-  return {client,accounts,dailyMenus,foods,mealPhotos,settings,counters,receipts,rooms,residents,bills,owners,sessions,menus,overrides,absences,residentAccess};
+  return {client,accounts,fieldNames,sharedFieldNames,dailyMenus,foods,mealPhotos,settings,counters,receipts,rooms,residents,bills,owners,sessions,menus,overrides,absences,residentAccess};
 }
 
 export async function migrateLegacyPayments(bills:Collection<Bill>) {

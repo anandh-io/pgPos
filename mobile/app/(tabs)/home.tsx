@@ -4,7 +4,7 @@ import {Ionicons} from '@expo/vector-icons';
 import {router,useFocusEffect} from 'expo-router';
 import {useResource,useSession} from '../../src/api';
 import {mealKeys,type PropertySettings,type DayMenu} from '../../src/types';
-import {Button,IconButton,Screen,Status,c,dateLabel,styles} from '../../src/ui';
+import {Button,Screen,Status,c,dateLabel,styles} from '../../src/ui';
 
 import {NextMealCard,type MealAbsenceRecord} from '../../src/NextMealCard';
 import {mealWindow} from '../../src/mealWindow';
@@ -32,34 +32,41 @@ function KitchenCount({slot,shift}:CountNavigation) {
     return ()=>{clearTimeout(timer);sub.remove();};
   },[reload]));
   const meal = {breakfast:'Tiffin',lunch:'Lunch',dinner:'Dinner'}[slot.meal];
+  const counts=report.data;
+  const day=dateLabel(slot.day);
   return <View style={styles.headcountSection}>
     <View style={styles.wrapSpread}>
       <Text style={styles.h2}>Kitchen headcount</Text>
       <View style={styles.headcountControls}>
-        <IconButton icon="chevron-back" label="Previous meal" onPress={()=>shift(-1)}/>
-        <IconButton icon="chevron-forward" label="Next meal" onPress={()=>shift(1)}/>
+        {([-1,1] as const).map(direction=><Pressable key={direction} accessibilityRole="button"
+          accessibilityLabel={direction<0 ? 'Previous meal' : 'Next meal'} onPress={()=>shift(direction)}
+          style={({pressed})=>[styles.headcountArrow,pressed && {backgroundColor:c.pale}]}>
+          <Ionicons name={direction<0 ? 'chevron-back' : 'chevron-forward'} size={19} color="#20483d"/>
+        </Pressable>)}
       </View>
     </View>
-    <View style={[styles.card,styles.headcountCard]}>
-      <View style={styles.headcountBody}>
-        <Status kind="inline" busy={report.busy && !report.data} error={report.error} reload={reload}/>
-        {report.data && <View style={styles.headcountMetric}>
-          <Text style={styles.headcountNumber}>{report.data.expected}</Text>
-          <Text style={styles.muted}>Expected</Text>
+    <View style={styles.headcountCard}>
+      {report.error ? <Status error={report.error} reload={reload}/> :
+        <View style={styles.headcountBody}>
+          <View style={{gap:3}}>
+            <Text style={styles.h2}>{meal}</Text>
+            <Text style={styles.muted}>{day}</Text>
+          </View>
+          <View accessible accessibilityLiveRegion="polite" style={{alignItems:'flex-end'}}
+            accessibilityLabel={counts ? counts.expected+' expected out of '+counts.residents+' residents' : 'Loading headcount'}>
+            <View style={styles.headcountNumbers}>
+              <Text style={styles.headcountNumber}>{counts?.expected ?? '–'}</Text>
+              {counts && <Text style={styles.headcountTotal}>/ {counts.residents}</Text>}
+            </View>
+            <Text style={styles.muted}>Expected</Text>
+          </View>
         </View>}
-        <View style={styles.headcountMeal}>
-          <Text style={styles.h2}>{meal}</Text>
-          <Text style={styles.muted}>{dateLabel(slot.day)}</Text>
-        </View>
-      </View>
-      <Pressable accessibilityRole="button" accessibilityLabel={'View meal skip requests for '+meal+' on '+dateLabel(slot.day)}
+      <Pressable accessibilityRole="button" accessibilityLabel={'View meal skip requests for '+meal+' on '+day+(counts ? ', '+counts.skipping+' skipping' : '')}
         style={({pressed})=>[styles.headcountFooter,pressed && {backgroundColor:c.pale}]}
         onPress={()=>router.push({pathname:'/meal-skips',params:{day:slot.day,meal:slot.meal}})}>
-        <View style={styles.headcountFooterText}>
-          <Text style={styles.emphasis}>Meal skip requests</Text>
-          {report.data && <Text style={styles.muted}>{report.data.skipping} skipping · {report.data.residents} {report.data.residents===1 ? 'resident' : 'residents'}</Text>}
-        </View>
-        <Ionicons name="chevron-forward" size={18} color={c.muted}/>
+        <Text style={[styles.label,{flex:1}]}>Meal skip requests</Text>
+        {counts && <Text style={styles.muted}>{counts.skipping} skipping</Text>}
+        <Ionicons name="chevron-forward" size={17} color={c.muted}/>
       </Pressable>
     </View>
   </View>;
@@ -97,7 +104,7 @@ function ConfiguredHome({property}:{property:PropertySettings}) {
 
 function MealDeck({window,property,count}:{count:CountNavigation;window:ReturnType<typeof mealWindow>;property:PropertySettings}) {
   const {width,height} = useWindowDimensions();
-  const photoHeight = Math.round(Math.min(width - 48, height * 0.33, 312));
+  const photoHeight = Math.round(Math.min(width - 48, Math.max(184, height * 0.29), 274));
   const [active,setActive] = useState(0);
   const [position,setPosition] = useState(0);
   const [sizes,setSizes] = useState<number[]>([]);
@@ -146,7 +153,7 @@ function MealDeck({window,property,count}:{count:CountNavigation;window:ReturnTy
   const businessAddress=[property.address2,property.city].map(value=>value?.trim()).filter(Boolean).join(', ');
   return <Screen brandHeader title={property.name} subtitle={businessAddress || undefined}>
     <View style={{gap:4}}>
-    <View {...responder.panHandlers} style={{height:(sizes.some(Number.isFinite) ? Math.max(...sizes.filter(Number.isFinite)) : photoHeight+110) + 14*(last-position),
+    <View {...responder.panHandlers} style={{height:(sizes.some(Number.isFinite) ? Math.max(...sizes.filter(Number.isFinite)) : photoHeight+96) + 10*(last-position),
       ...(Platform.OS==='web' ? {touchAction:'pan-y' as const} : {})}}>
       {window.slots.map(({meal,day,isToday},index)=>{
         const menu = isToday ? todayMenu : tomorrowMenu;
@@ -164,7 +171,7 @@ function MealDeck({window,property,count}:{count:CountNavigation;window:ReturnTy
           style={{position:'absolute',left:0,right:0,top:0,zIndex:last-index+1,opacity:1-dismissed**2,
             borderRadius:30,backgroundColor:'#fff',shadowColor:'#49382d',shadowOpacity:0.14,shadowRadius:7,
             shadowOffset:{width:0,height:4},elevation:(last-index+1)*2,
-            transform:[{translateX:offset},{translateY:depth*(14+(sizes[index]??photoHeight+110)*0.025)},
+            transform:[{translateX:offset},{translateY:depth*(10+(sizes[index]??photoHeight+96)*0.025)},
               {scale:1-depth*0.05-dismissed*0.08},{rotate:(depth*1.4-dismissed*5)+'deg'}]}}>
         <View style={[styles.card,{padding:0,gap:0,borderRadius:30,overflow:'hidden',backgroundColor:['#fffdfa','#fcf4e9','#f4edf5'][index]}]}>
         <View>
@@ -183,7 +190,7 @@ function MealDeck({window,property,count}:{count:CountNavigation;window:ReturnTy
             <Button title="Edit" icon="create-outline" onPress={()=>router.push({pathname:'/menu',params:{mode:'edit',meal,date:day}})}/>
           </View>}
         </View>
-        <View style={{paddingHorizontal:18,paddingVertical:18,gap:8}}>
+        <View style={{paddingHorizontal:16,paddingVertical:11,gap:6}}>
           <View style={styles.spread}>
             <Text style={[styles.h2,{transform:[{scale:1-depth*0.035}]}]}>{names[meal]}</Text>
             <View style={{paddingHorizontal:12,paddingVertical:5,borderWidth:1,borderRadius:16,

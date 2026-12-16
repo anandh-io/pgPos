@@ -5,9 +5,10 @@ export const meals = ['breakfast','lunch','dinner'] as const;
 export type Menu = Record<typeof meals[number], string | null>;
 export type Profile = {
   standardRent?:number;
+  customFields?:{name:string;value:string}[];
   residentCode?:string;
   name:string; phone:string; photo:string; address:string; idType:string; idStatus:string;
-  aadhaarLast4?:string; occupation?:string; emergencyPhone?:string; verifiedOn?:string; floor:string; room:string; moveIn:string; defaultRent:number;
+  aadhaar?:string; aadhaarLast4?:string; pinHash?:string; occupation?:string; emergencyPhone?:string; verifiedOn?:string; floor:string; room:string; moveIn:string; defaultRent:number;
   advance:number; bed?:string; alternatePhone?:string; emergency?:string;
   workplace?:string; notes?:string; moveOut?:string;
   statusHistory?:{status:'active'|'inactive';start:string;end?:string}[];

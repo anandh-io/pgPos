@@ -3,6 +3,9 @@
     "preview": {
       "distribution": "internal",
       "environment": "preview",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://server-jet-five-35.vercel.app"
+      },
       "android": {
         "buildType": "apk"
       }

@@ -57,14 +57,7 @@ export function Screen({title,children,back=false,backLabel='Back',action,scroll
   const segments:readonly string[]=useSegments();
   const group=segments[0];
   const hasFloatingTabs=group==='(tabs)' || group==='(resident-tabs)';
-  return <View style={[styles.page,{paddingTop:insets.top + 16}]}>
-    {brandHeader && <View style={[styles.top,{justifyContent:'flex-end',paddingBottom:16}]}>
-      <BrandIcon/>
-      <Text style={[styles.navigationTitle,{flex:1}]}>PgPos</Text>
-      {role==='resident' && <Button confirm="You can sign in again with your resident ID." title="Sign out" icon="log-out-outline" kind="secondary" disabled={logout.saving} onPress={()=>void logout.run(signOut,'')}/>}
-      {role==='owner' && <OwnerProfileButton/>}
-    </View>}
-    <View style={[styles.top,brandHeader && {paddingBottom:24},back && styles.navigationBar,back && styles.sectionHeader]}>
+  const heading=<View style={[styles.top,brandHeader && {paddingHorizontal:6,paddingBottom:12},back && styles.navigationBar,back && styles.sectionHeader]}>
       {back && <View style={styles.headerSide}><Pressable accessibilityRole="button" accessibilityLabel={backLabel==='Back' ? 'Go back' : 'Back to '+backLabel}
         onPress={()=>router.canGoBack() ? router.back() : router.replace(role==='resident' ? '/my-meals' : '/home')}
         style={({pressed})=>[styles.sectionBack,pressed && {opacity:0.7}]}>
@@ -78,9 +71,18 @@ export function Screen({title,children,back=false,backLabel='Back',action,scroll
         {brandHeader && subtitle && <Text numberOfLines={2} style={styles.businessSubtitle}>{subtitle}</Text>}
       </View>
       {back ? <View style={styles.headerSide}>{action}</View> : action}
-    </View>
+    </View>;
+  const content=<>{brandHeader && heading}{children}</>;
+  return <View style={[styles.page,{paddingTop:insets.top + 16}]}>
+    {brandHeader && <View style={[styles.top,{justifyContent:'flex-end',paddingBottom:16}]}>
+      <BrandIcon/>
+      <Text style={[styles.navigationTitle,{flex:1}]}>PgPos</Text>
+      {role==='resident' && <Button confirm="You can sign in again with your resident ID." title="Sign out" icon="log-out-outline" kind="secondary" disabled={logout.saving} onPress={()=>void logout.run(signOut,'')}/>}
+      {role==='owner' && <OwnerProfileButton/>}
+    </View>}
+    {!brandHeader && heading}
     {!!logout.error && <SaveState {...logout}/>}
-    {scrollable ? <ScrollView ref={scroll} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.content,{paddingBottom:hasFloatingTabs ? layout.tabClearance + insets.bottom : 28 + (back ? insets.bottom : 0)}]}>{children}</ScrollView> : children}
+    {scrollable ? <ScrollView ref={scroll} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.content,brandHeader && {gap:12},{paddingBottom:hasFloatingTabs ? layout.tabClearance + insets.bottom : 28 + (back ? insets.bottom : 0)}]}>{content}</ScrollView> : content}
   </View>;
 }
 const buttonColors = {

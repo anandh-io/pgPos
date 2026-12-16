@@ -14,7 +14,7 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
   const client = await new MongoClient(uri!).connect();
   const name = 'annapurana_test_' + randomUUID().replaceAll('-','');
   const db = client.db(name);
-  const password = randomUUID();
+  const password = '0123';
   const port = process.env.TEST_PORT ?? '4197';
   const baseUrl = 'http://127.0.0.1:' + port;
   let token = '';
@@ -40,13 +40,13 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
     assert.equal(response.status,status,JSON.stringify(body));
     return body as T;
   }
-  await db.collection('owners').insertOne({_id:'owner',password:'owner|'+passwordHash(password)} as never);
+  await db.collection('owners').insertOne({_id:'owner',phoneNumber:'8888888888',passwordHash:passwordHash(password)} as never);
   for (let attempt=0; !serverOutput.includes('API listening'); attempt++) {
     assert.ok(attempt<100 && server.exitCode === null,serverOutput || 'API startup timed out.');
     await delay(100);
   }
   await call('/residents','GET',undefined,401);
-  token = (await call('/login','POST',{username:'owner',password})).token;
+  token = (await call('/login','POST',{phoneNumber:'8888888888',password})).token;
   const id = randomUUID();
   const residentPath = '/residents/'+id;
   const year = Number(today().slice(0,4)) - (monthNow().slice(5) < '02' ? 1 : 0);
@@ -54,11 +54,21 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
   const february = year+'-02';
   const billPath = residentPath+'/bills/'+january;
   const photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XWioAAAAASUVORK5CYII=';
-  const profile = {key:id,name:'Fictional Resident',phone:'0000000000',address:'Fictional address',photo,idType:'Voter ID',idStatus:'Pending',floor:'2',room:'203',moveIn:january+'-02',defaultRent:850000,advance:100000};
+  const profile = {key:id,name:'Fictional Resident',phone:'0000000000',aadhaar:'000000001234',address:'Fictional address',photo,idType:'Voter ID',idStatus:'Pending',floor:'2',room:'203',moveIn:january+'-02',defaultRent:850000,advance:100000};
   await t.test('resident, private photo and advance', async()=>{
     await call('/residents','POST',{...profile,photo:'data:image/png;base64,AAAA'},400);
-    const created = await call('/residents','POST',profile,201);
+    await call('/residents','POST',{...profile,aadhaar:undefined},400);
+    await call('/residents','POST',{...profile,aadhaar:'1234'},400);
+    const customFields=[{name:'Vehicle number',value:'Private registration'}];
+    const created = await call('/residents','POST',{...profile,customFields},201);
+    assert.deepEqual(created.customFields,customFields);
+    assert.deepEqual(await call('/resident-field-names?q=VEH'),['Vehicle number']);
     assert.equal(created.hasPhoto,true);
+    assert.equal(created.aadhaar,profile.aadhaar);
+    const stored=await db.collection('residents').findOne({_id:id} as never);
+    assert.equal(stored?.aadhaar,profile.aadhaar);
+    assert.equal(stored?.pinHash,undefined);
+    assert.equal((await call('/residents')).items[0].aadhaar,undefined);
     assert.equal(created.photo,undefined);
     assert.equal((await call('/residents?q=fictional')).count,1);
     assert.equal((await call('/residents?q=.%2A')).count,0);
@@ -72,6 +82,36 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
     const person = await call(residentPath);
     assert.equal(person.defaultRent,850000);
     assert.deepEqual(person.advance,{received:100000,refunded:0,applied:0,available:100000});
+  });
+  await t.test('unchanged phone allows edits despite a legacy duplicate, but new claims are checked',async()=>{
+    const logins=db.collection<{_id:string;phone:string;residentId:string}>('phoneLogins');
+    await logins.insertOne({_id:'legacy-duplicate',phone:profile.phone,residentId:'legacy'});
+    try {
+      const edited=await call(residentPath,'PUT',{...profile,phone:'+91 '+profile.phone,notes:'Edited'});
+      assert.equal(edited.notes,'Edited');
+      assert.equal(edited.phone,profile.phone);
+      await call(residentPath,'PUT',{...profile,phone:'8888888888'},409);
+      await call('/login','POST',{phoneNumber:profile.phone,password:'1234'},401);
+      await call(residentPath+'/status','PATCH',{active:false});
+      await call(residentPath+'/status','PATCH',{active:true},409);
+    } finally {
+      await logins.deleteOne({_id:'legacy-duplicate'});
+      await call(residentPath+'/status','PATCH',{active:true});
+    }
+  });
+  await t.test('custom fields support edits, removal and five literal prefix suggestions',async()=>{
+    const customFields=Array.from({length:7},(_,i)=>({name:'Extra '+i,value:'Private '+i}));
+    await call(residentPath,'PUT',{...profile,customFields});
+    assert.deepEqual((await call(residentPath)).customFields,customFields);
+    assert.deepEqual(await call('/resident-field-names?q=extra'),customFields.slice(0,5).map(row=>row.name));
+    assert.deepEqual(await call('/resident-field-names?q=extra%206'),['Extra 6']);
+    assert.deepEqual(await call('/resident-field-names?q=.*'),[]);
+    await call(residentPath,'PUT',{...profile,customFields:[customFields[0],{name:'extra 0',value:'Duplicate'}]},400);
+    await call(residentPath,'PUT',{...profile,customFields:[{name:'Empty',value:' '}]},400);
+    await call(residentPath,'PUT',profile);
+    assert.deepEqual((await call(residentPath)).customFields,customFields);
+    await call(residentPath,'PUT',{...profile,customFields:[]});
+    assert.deepEqual((await call(residentPath)).customFields,[]);
   });
   await t.test('room defaults, resident overrides and status persist independently',async()=>{
     const settings = await call('/property');
@@ -89,10 +129,12 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
     await call('/rooms','POST',spare,201);
     await call('/rooms','DELETE',spare);
     assert.deepEqual(await call('/rooms'),[room]);
-    await call(residentPath,'PUT',{...profile,occupation:'Student',aadhaarLast4:'1234',emergencyPhone:'0000000001'});
+    await call(residentPath,'PUT',{...profile,occupation:'Student',aadhaar:'000000001234',emergencyPhone:'0000000001'});
     const resident = await call(residentPath);
     assert.equal(resident.occupation,'Student');
-    assert.equal(resident.aadhaarLast4,'1234');
+    assert.equal(resident.aadhaar,profile.aadhaar);
+    assert.equal(resident.aadhaarLast4,undefined);
+    assert.equal(resident.pinHash,undefined);
     assert.equal(resident.emergencyPhone,'0000000001');
     assert.equal(resident.defaultRent,profile.defaultRent);
     assert.equal(resident.standardRent,room.defaultRent);
@@ -112,11 +154,13 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
   await t.test('only the signed-in resident can submit and read personal meal requests',async()=>{
     const ownerToken = token;
     const secondId = randomUUID();
-    await call('/residents','POST',{...profile,key:secondId,name:'Second resident'},201);
-    const firstLogin = {username:(await call(residentPath)).residentCode,password:profile.moveIn.split('-').reverse().join('')};
-    assert.equal(firstLogin.username,'ANP001');
-    const secondLogin = {username:(await call('/residents/'+secondId)).residentCode,password:profile.moveIn.split('-').reverse().join('')};
-    assert.equal(secondLogin.username,'ANP002');
+    await call('/residents','POST',{...profile,key:secondId,phone:'7777777777',aadhaar:'000000000012',name:'Second resident'},201);
+    const firstLogin = {phoneNumber:profile.phone,password:'1234'};
+    const secondLogin = {phoneNumber:'7777777777',password:'0012'};
+    await call('/login','POST',{username:'ANP001',password:'1234'},400);
+    await call('/login','POST',{...firstLogin,password:'12345'},400);
+    await call('/login','POST',{...firstLogin,password:'0000'},401);
+    await call('/residents','POST',{...profile,key:randomUUID()},409);
     await call('/meal-absences','GET',undefined,403);
     await call('/meal-absences','POST',{day:today(),meals:['lunch']},403);
     token = (await call('/login','POST',firstLogin)).token;
@@ -131,6 +175,8 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
     await call('/meal-absences','POST',{day:skipDay,meals:['breakfast']});
     assert.deepEqual((await call('/meal-absences'))[0].meals.sort(),['breakfast','lunch']);
     assert.equal((await call('/me/profile'))._id,id);
+    assert.equal((await call('/me/profile')).aadhaar,undefined);
+    await call('/resident-field-names','GET',undefined,403);
     assert.equal((await call('/me/payments'))[0].month,january);
     await call('/me/profile','PUT',{name:'Change'},403);
     await call('/meal-absences','DELETE',{},403);
@@ -147,7 +193,7 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
     assert.equal(submissions[0].name,profile.name);
     assert.deepEqual(submissions[0].meals.sort(),['breakfast','lunch']);
     assert.deepEqual(await call("/meal-headcount?day="+skipDay+"&meal=lunch"),{residents:2,skipping:1,expected:1});
-    await call('/residents/'+secondId,'PUT',{...profile,name:'Second resident',moveOut:today()});
+    await call('/residents/'+secondId,'PUT',{...profile,phone:'7777777777',aadhaar:'000000000012',name:'Second resident',moveOut:today()});
     await db.collection('residents').deleteOne({_id:secondId} as never);
   });
   const first = {key:randomUUID(),kind:'payment',amount:200000,date:january+'-10',method:'UPI'};
@@ -232,7 +278,7 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
     await call(residentPath+'/status','PATCH',{active:true});
     const earlier=(year-1)+'-12';
     await db.collection('bills').insertOne({residentId:id,month:earlier,floor:'2',room:'203',rent:100,electricity:0,entries:[]});
-    token=(await call('/login','POST',{username:'ANP001',password:profile.moveIn.split('-').reverse().join('')})).token;
+    token=(await call('/login','POST',{phoneNumber:profile.phone,password:profile.aadhaar.slice(-4)})).token;
     const history=await call('/me/payments');
     assert.deepEqual(history.map((bill:{month:string})=>bill.month),[february,january]);
     const selected=await call('/me/payments?month='+february);
@@ -274,7 +320,7 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
     const stored=await db.collection<{_id:string;meals:Menu}>('dailyMenus').findOne({_id:day});
     assert.equal(stored?.meals.dinner,'Rice and lentils');
     const ownerToken=token;
-    token=(await call('/login','POST',{username:'ANP001',password:profile.moveIn.split('-').reverse().join('')})).token;
+    token=(await call('/login','POST',{phoneNumber:profile.phone,password:profile.aadhaar.slice(-4)})).token;
     const residentWeek=await call('/me/weekly-menu');
     assert.equal(residentWeek.length,7);
     const preview=await call('/me/weekly-menu?includePhotos=1');
@@ -288,36 +334,38 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
   });
   await t.test('registered owners start empty and sign back into their own business',async()=>{
     const original=token;
-    const account={ownerName:'Test Owner',businessName:'Test House',username:'test-house',password:randomUUID()};
+    const account={ownerName:'Test Owner',businessName:'Test House',phoneNumber:'5555555555',password:'0987'};
+    await call('/owners/register','POST',{...account,password:'abcd'},400);
     await call('/owners/register','POST',account,201);
     await call('/owners/register','POST',account,409);
     token=(await call('/login','POST',account)).token;
     assert.equal((await call('/property')).name,account.businessName);
     assert.equal((await call('/residents')).count,0);
+    assert.deepEqual(await call('/resident-field-names?q=veh'),['Vehicle number']);
     assert.deepEqual(await call('/rooms'),[]);
     await call(residentPath,'GET',undefined,404);
     const room={floor:'1',room:'A',defaultRent:120000};
     await call('/rooms','POST',room,201);
     const newId=randomUUID();
-    const created = await call('/residents','POST',{...profile,key:newId,floor:'1',room:'A'},201);
-    assert.equal(created.loginUsername,'test-house/ANP001');
+    const created = await call('/residents','POST',{...profile,key:newId,phone:'6666666666',floor:'1',room:'A'},201);
+    assert.equal(created.phone,'6666666666');
     const person=await call('/residents/'+newId);
-    assert.equal(person.loginUsername,'test-house/ANP001');
+    assert.equal(person.phone,'6666666666');
     await call('/logout','POST');
-    token=(await call('/login','POST',{username:person.loginUsername,password:profile.moveIn.split('-').reverse().join('')})).token;
+    token=(await call('/login','POST',{phoneNumber:person.phone,password:profile.aadhaar.slice(-4)})).token;
     assert.equal((await call('/property')).name,account.businessName);
     await call('/rooms','GET',undefined,403);
     token=(await call('/login','POST',account)).token;
     assert.deepEqual(await call('/rooms'),[room]);
-    const profileData={phoneNumber:'0000000001',ownerName:'Updated Owner',businessName:'Updated House',username:'renamed-owner',profileImage:photo};
+    const profileData={phoneNumber:'0000000001',ownerName:'Updated Owner',businessName:'Updated House',profileImage:photo};
     await call('/owner/profile','PUT',profileData);
     assert.deepEqual(await call('/owner/profile'),profileData);
     assert.equal((await call('/property')).contact,profileData.phoneNumber);
     assert.equal((await call('/property')).name,profileData.businessName);
-    await call('/owner/password','POST',{currentPassword:'incorrect',newPassword:'replacement-password'},400);
-    await call('/owner/password','POST',{currentPassword:account.password,newPassword:'replacement-password'});
-    await call('/login','POST',{username:profileData.username,password:account.password},401);
-    token=(await call('/login','POST',{username:profileData.username,password:'replacement-password'})).token;
+    await call('/owner/password','POST',{currentPassword:'0911',newPassword:'0042'},400);
+    await call('/owner/password','POST',{currentPassword:account.password,newPassword:'0042'});
+    await call('/login','POST',{phoneNumber:profileData.phoneNumber,password:account.password},401);
+    token=(await call('/login','POST',{phoneNumber:profileData.phoneNumber,password:'0042'})).token;
     assert.deepEqual(await call('/rooms'),[room]);
     token=original;
     await call('/residents/'+newId,'GET',undefined,404);

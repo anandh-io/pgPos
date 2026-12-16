@@ -6,8 +6,9 @@ export type DayMenu = {date:string;meals:Menu;foodIds?:Partial<Record<keyof Menu
 export type WeeklyMenu = {details?:Partial<Record<keyof Menu,{type?:string;photoId?:string;foodId?:string}>>[];effective?:string;scheduled:string[];week:Menu[]};
 export type Person = {
   standardRent?:number;
+  customFields?:{name:string;value:string}[];
   residentCode?:string;
-  _id:string;name:string;phone:string;address:string;idType:string;idStatus:string;aadhaarLast4?:string; occupation?:string; emergencyPhone?:string; verifiedOn?:string;
+  _id:string;name:string;phone:string;address:string;idType:string;idStatus:string;aadhaar?:string;hasPin?:boolean; occupation?:string; emergencyPhone?:string; verifiedOn?:string;
   floor:string;room:string;moveIn:string;defaultRent:number;moveOut?:string;bed?:string;
   alternatePhone?:string;emergency?:string;workplace?:string;notes?:string;hasPhoto?:boolean;
   statusHistory?:{status:'active'|'inactive';start:string;end?:string}[];
@@ -19,7 +20,7 @@ export type Bill = {
   _id:string;month:string;floor:string;room:string;rent:number;electricity:number;customCharges?:{id:string;title:string;amount:number}[];entries:Entry[];
   opening:number;adjustments:number;payable:number;collected:number;advanceApplied:number;balance:number;status:string;
 };
-export type Detail = Person & {loginUsername?:string;ledger:Entry[];advance:{available:number;received:number;refunded:number;applied:number};bills:Bill[]};
+export type Detail = Person & {ledger:Entry[];advance:{available:number;received:number;refunded:number;applied:number};bills:Bill[]};
 export type Paged<T> = {items:T[];count:number;page:number;pages:number};
 export type RentRow = {person:Pick<Person,'_id'|'name'|'floor'|'room'|'defaultRent'>;floor:string;room:string;bill?:Bill;status:string;opening:number};
 export type Report = Paged<RentRow> & {floors:string[];rooms:string[];totals:{paid:number;partial:number;unpaid:number;missing:number;collected:number;due:number}};

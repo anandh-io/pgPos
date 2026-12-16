@@ -6,9 +6,9 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 import {connect,migrateLegacyPayments,openWorkspace} from './db.js';
 import {passwordHash,tokenHash, verifyPassword} from './auth.js';
 import {advanceSummary, eligible, monthNow, resolveMenu, summarize, today, type Menu, type Bill, type Entry, type Receipt, type Resident} from './domain.js';
-import {date, label, menu, money, month, note, pagination, photo, profile, reason} from './validation.js';
+import {loginPhone,pin,date, label, menu, money, month, note, pagination, photo, profile, reason} from './validation.js';
 
-import {property,phoneNumber,placeholderPhone} from './property.js';
+import {property} from './property.js';
 
 const root = await connect();
 const context=new AsyncLocalStorage<typeof root>();
@@ -127,64 +127,94 @@ app.get(['/receipt/:id','/api/receipt/:id'],async(req,res)=>{
   const receipt=required(await root.receipts.findOne({_id:req.params.id}),'Receipt unavailable.');
   res.type('html').send(receiptHtml(receipt));
 });
-const usernameField=z.string().trim().regex(/^[a-zA-Z][a-zA-Z0-9_.-]{2,39}$/,'Use 3–40 letters, numbers, dots, underscores or hyphens.').transform(value=>value.toLowerCase());
-type LegacyOwner={password:string;username?:string;passwordHash?:string};
-function legacyName(owner:LegacyOwner) {return owner.username ?? owner.password.split('|')[0];}
-function matchesLegacy(owner:LegacyOwner,password:string) {
-  if(owner.passwordHash) return verifyPassword(password,owner.passwordHash);
-  if(owner.password.includes('|')) return verifyPassword(password,owner.password.split('|')[1]);
-  return process.env.MONGODB_DB==='annapurana_demo' && owner.password===password;
+type Login = {_id:string;phone:string;account?:string;residentId?:string;moveOut?:string};
+const logins=root.client.db(process.env.MONGODB_DB || 'annapurana_local').collection<Login>('phoneLogins');
+await logins.createIndex({phone:1});
+const activePhone=(phone:string)=>({phone,moveOut:{$not:{$lte:today()}}});
+async function setLogin(session:ClientSession,account?:string,person?:Resident,ownerPhone?:string,backfill=false) {
+  const _id=JSON.stringify([account,person?._id]);
+  const parsed=loginPhone.safeParse(person?.phone ?? ownerPhone);
+  if(!parsed.success || (person?.moveOut && person.moveOut<=today())) {
+    await logins.deleteOne({_id},{session});
+    return;
+  }
+  const phone=parsed.data;
+  // Existing profiles may share a number from before phone sign-in.
+  // Only a new claim or reactivation needs to reserve the number.
+  const existing=!backfill && await logins.findOne({_id,...activePhone(phone)},{session});
+  if(existing && existing.moveOut===person?.moveOut) return;
+  if(!backfill && !existing) {
+    // Serialize concurrent claims across collections and property workspaces.
+    await root.counters.updateOne({_id:'phone:'+phone},{$inc:{value:1}},{upsert:true,session});
+    if(await logins.findOne({...activePhone(phone),_id:{$ne:_id}},{session}))
+      throw new Problem(409,'That phone number is already in use.');
+  }
+  await logins.replaceOne({_id},{phone,...(account && {account}),...(person && {residentId:person._id,...(person.moveOut && {moveOut:person.moveOut})})},{session,upsert:true});
 }
-async function reserveName(username:string,session:ClientSession,current?:string,legacyEdit=false) {
-  await root.counters.updateOne({_id:'ownerDirectoryRevision'},{$inc:{value:1}},{upsert:true,session});
-  const other=await root.accounts.findOne({$or:[{_id:username},{username}]},{session,projection:{_id:1}});
-  const legacy=await root.owners.findOne({_id:'owner'},{session,projection:{username:1,password:1}});
-  if(/^anp\d+$/.test(username) || (other && other._id!==current) || (!legacyEdit && legacy && legacyName(legacy).toLowerCase()===username))
-    throw new Problem(409,'That username is already in use.');
-}
-app.post('/owners/register',async (req,res)=>{
-  const input=z.object({ownerName:label,businessName:label,username:usernameField,password:z.string().min(12).max(256)}).parse(req.body);
-  const username=input.username;
-  const hash=passwordHash(input.password);
+async function indexWorkspace(data:typeof root,account?:string) {
   await root.client.withSession(session=>session.withTransaction(async()=>{
-    await reserveName(username,session);
-    await root.accounts.insertOne({_id:username,username,phoneNumber:placeholderPhone,ownerName:input.ownerName,businessName:input.businessName,passwordHash:hash,workspace:randomUUID().replaceAll('-','')},{session});
+    const owner=account ? await root.accounts.findOne({_id:account},{session}) : await root.owners.findOne({_id:'owner'},{session});
+    await setLogin(session,account,undefined,owner?.phoneNumber,true);
+    const marker='phoneIndex:'+JSON.stringify(account ?? null);
+    if(await root.counters.findOne({_id:marker},{session})) return;
+    for await(const person of data.residents.find({},{session,projection:{phone:1,moveOut:1}}))
+      await setLogin(session,account,person,undefined,true);
+    await root.counters.insertOne({_id:marker,value:1},{session});
   }));
-  res.status(201).json({username});
+}
+await indexWorkspace(root);
+for await(const account of root.accounts.find({},{projection:{profileImage:0,passwordHash:0}}))
+  if(await root.counters.findOne({_id:'phoneIndex:'+JSON.stringify(account._id)})) {
+    await root.client.withSession(session=>session.withTransaction(()=>setLogin(session,account._id,undefined,account.phoneNumber,true)));
+  } else await indexWorkspace(await workspaceFor(account),account._id);
+
+app.post('/owners/register',async (req,res)=>{
+  const {phoneNumber,password,...details}=z.object({ownerName:label,businessName:label,phoneNumber:loginPhone,password:pin}).parse(req.body);
+  const _id=randomUUID();
+  const hash=passwordHash(password);
+  await root.client.withSession(session=>session.withTransaction(async()=>{
+    await setLogin(session,_id,undefined,phoneNumber);
+    await root.accounts.insertOne({_id,phoneNumber,...details,passwordHash:hash,workspace:randomUUID().replaceAll('-','')},{session});
+  }));
+  res.status(201).json({phoneNumber});
 });
 app.post('/login', async (req,res) => {
-  const body = z.object({username:label,password:z.string().min(1).max(256)}).parse(req.body);
+  const body = z.object({phoneNumber:loginPhone,password:pin}).parse(req.body);
   const key = req.ip ?? 'local';
+  const phoneKey='phone:'+body.phoneNumber;
   const now = Date.now();
   for (const [address, attempt] of loginAttempts) if (attempt.until <= now) loginAttempts.delete(address);
-  const attempt = loginAttempts.get(key) ?? {count:0,until:now + 60_000};
-  if (attempt.count >= 10) throw new Problem(429,'Too many sign-in attempts. Try again in a minute.');
-  attempt.count++;
-  loginAttempts.set(key,attempt);
-  const [accountName,residentCode] = body.username.split('/');
-  const name=accountName.toLowerCase();
-  // The original account ID remains the stable prefix for resident logins.
-  const account=await root.accounts.findOne(residentCode ? {_id:name} : {$or:[{username:name},{_id:name,username:{$exists:false}}]},{projection:{profileImage:0}});
-  const owner=account ? null : await root.owners.findOne({_id:'owner'});
-  const legacyOwner=owner && legacyName(owner).toLowerCase()===body.username.toLowerCase() && matchesLegacy(owner,body.password);
-  const ownerLogin=account ? !residentCode && body.username.indexOf('/')<0 && verifyPassword(body.password,account.passwordHash) : legacyOwner;
-  const residentName=account ? residentCode : body.username;
-  const tryResident=!ownerLogin && (account ? body.username.split('/').length===2 && /^ANP\d+$/i.test(residentName ?? '') : !body.username.includes('/'));
-  const data=account && (ownerLogin || tryResident) ? await workspaceFor(account) : root;
-  const access = tryResident ? await data.residentAccess.findOne({_id:residentName,digest:tokenHash(body.password)}) : null;
-  const dateParts = /^(\d{2})(\d{2})(\d{4})$/.exec(body.password);
-  const joiningDate = dateParts ? `${dateParts[3]}-${dateParts[2]}-${dateParts[1]}` : undefined;
-  const resident = tryResident && (access || joiningDate) ? await data.residents.findOne({
-    ...(access ? {_id:access._id} : {residentCode:residentName.toUpperCase()}),
-    moveIn:access ? {$lte:today()} : joiningDate,moveOut:{$not:{$lte:today()}},
-  },{projection:{_id:1}}) : null;
+  for(const bucket of [key,phoneKey]) {
+    const attempt = loginAttempts.get(bucket) ?? {count:0,until:now + 60_000};
+    if (attempt.count >= 10) throw new Problem(429,'Too many sign-in attempts. Try again in a minute.');
+    attempt.count++;
+    loginAttempts.set(bucket,attempt);
+  }
+  const matches=await logins.find(activePhone(body.phoneNumber)).limit(2).toArray();
+  const login=matches.length===1 ? matches[0] : null;
+  const denied=new Problem(401,'Check your phone number and PIN.');
+  if(!login) throw denied;
+  const account=login.account ? await root.accounts.findOne({_id:login.account},{projection:{profileImage:0}}) : null;
+  if(login.account && !account) throw denied;
+  const data=account ? await workspaceFor(account) : root;
+  const owner=login.residentId ? null : account ?? await root.owners.findOne({_id:'owner'});
+  const ownerLogin=owner?.passwordHash && loginPhone.safeParse(owner.phoneNumber).data===body.phoneNumber && verifyPassword(body.password,owner.passwordHash);
+  const resident=login.residentId ? await data.residents.findOne({_id:login.residentId,moveIn:{$lte:today()},moveOut:{$not:{$lte:today()}}},{projection:{phone:1,aadhaar:1,aadhaarLast4:1,pinHash:1}}) : null;
+  if(resident) {
+    // Older records retain their previous login until the owner supplies all 12 digits.
+    const matchesPin=resident.aadhaar ? resident.aadhaar.slice(-4)===body.password :
+      resident.pinHash ? verifyPassword(body.password,resident.pinHash) : resident.aadhaarLast4===body.password;
+    if(!matchesPin || loginPhone.safeParse(resident.phone).data!==body.phoneNumber) throw denied;
+  }
   if (!ownerLogin && !resident) {
-    throw new Problem(401,'Check your username and password.');
+    throw denied;
   }
   if(ownerLogin) await migrateLegacyPayments(data.bills);
-  loginAttempts.delete(key);
+  loginAttempts.delete(phoneKey);
+  const ipAttempts=loginAttempts.get(key);
+  if(ipAttempts) ipAttempts.count--;
   const token = randomBytes(32).toString('hex');
-  await db.sessions.insertOne({_id:tokenHash(token),...(account ? {account:account._id} : {}),...(resident ? {residentId:resident._id,...(access ? {generation:access.generation} : {})} : {expires:new Date(now + 30 * 86_400_000)})});
+  await db.sessions.insertOne({_id:tokenHash(token),...(account ? {account:account._id} : {}),...(resident ? {residentId:resident._id} : {expires:new Date(now + 30 * 86_400_000)})});
   res.json({token,role:resident ? 'resident' : 'owner'});
 });
 app.use(async (req,res,next) => {
@@ -211,11 +241,8 @@ app.use(async (req,res,next) => {
   });
 });
 app.post('/logout', async (_req,res) => {await db.sessions.deleteOne({_id:res.locals.session}); res.json({ok:true});});
-function loginUsername(resident:Resident,account?:string) {
-  return account ? account+'/'+resident.residentCode : resident.residentCode;
-}
-function publicProfile({photo,ledger,revision,...person}:Resident) {
-  return {...person,hasPhoto:Boolean(photo)};
+function publicProfile({photo,ledger,revision,pinHash,aadhaarLast4,...person}:Resident) {
+  return {...person,hasPin:Boolean(person.aadhaar || pinHash || aadhaarLast4),hasPhoto:Boolean(photo)};
 }
 function page<T>(rows:T[], number:number) {
   return {items:rows.slice((number - 1) * pageSize,number * pageSize),count:rows.length,page:number,pages:Math.max(1,Math.ceil(rows.length/pageSize))};
@@ -230,19 +257,19 @@ function mutate<T>(id:string, perform:(resident:Resident, bills:Bill[], session:
 app.get('/owner/profile',async (_req,res)=>{
   const accountId=res.locals.account;
   if(accountId) {
-    const account=required(await root.accounts.findOne({_id:accountId},{projection:{ownerName:1,businessName:1,address1:1,address2:1,city:1,state:1,username:1,phoneNumber:1,profileImage:1}}),'Owner unavailable.');
-    return res.json({ownerName:account.ownerName,businessName:account.businessName,...(account.address1!==undefined&&{address1:account.address1} ),...(account.address2!==undefined&&{address2:account.address2}),...(account.city!==undefined&&{city:account.city}),...(account.state!==undefined&&{state:account.state}),username:account.username ?? account._id,phoneNumber:account.phoneNumber,profileImage:account.profileImage});
+    const account=required(await root.accounts.findOne({_id:accountId},{projection:{ownerName:1,businessName:1,address1:1,address2:1,city:1,state:1,phoneNumber:1,profileImage:1}}),'Owner unavailable.');
+    return res.json({ownerName:account.ownerName,businessName:account.businessName,...(account.address1!==undefined&&{address1:account.address1} ),...(account.address2!==undefined&&{address2:account.address2}),...(account.city!==undefined&&{city:account.city}),...(account.state!==undefined&&{state:account.state}),phoneNumber:account.phoneNumber,profileImage:account.profileImage});
   }
   const owner=required(await root.owners.findOne({_id:'owner'}),'Owner unavailable.');
   const property=await root.settings.findOne({_id:'property'});
-  res.json({ownerName:owner.ownerName ?? '',businessName:property?.name ?? owner.businessName,...(owner.address1!==undefined&&{address1:owner.address1} ),...(owner.address2!==undefined&&{address2:owner.address2}),...(owner.city!==undefined&&{city:owner.city}),...(owner.state!==undefined&&{state:owner.state}),username:legacyName(owner),phoneNumber:owner.phoneNumber,profileImage:owner.profileImage});
+  res.json({ownerName:owner.ownerName ?? '',businessName:property?.name ?? owner.businessName,...(owner.address1!==undefined&&{address1:owner.address1} ),...(owner.address2!==undefined&&{address2:owner.address2}),...(owner.city!==undefined&&{city:owner.city}),...(owner.state!==undefined&&{state:owner.state}),phoneNumber:owner.phoneNumber,profileImage:owner.profileImage});
 });
 app.put('/owner/profile',async (req,res)=>{
   const address=z.string().trim().max(150).optional();
-  const data=z.object({ownerName:label,businessName:label,address1:address,address2:address,city:address,state:address,username:usernameField,phoneNumber:phoneNumber.optional(),profileImage:photo.optional()}).strict().parse(req.body);
+  const data=z.object({ownerName:label,businessName:label,address1:address,address2:address,city:address,state:address,phoneNumber:loginPhone,profileImage:photo.optional()}).strict().parse(req.body);
   const accountId=res.locals.account;
   await root.client.withSession(session=>session.withTransaction(async()=>{
-    await reserveName(data.username,session,accountId,!accountId);
+    await setLogin(session,accountId,undefined,data.phoneNumber);
     const result=accountId ? await root.accounts.updateOne({_id:accountId},{$set:data},{session}) :
       await root.owners.updateOne({_id:'owner'},{$set:data},{session});
     if(!result.matchedCount) throw new Problem(404,'Owner unavailable.');
@@ -251,17 +278,17 @@ app.put('/owner/profile',async (req,res)=>{
   res.json({ok:true});
 });
 app.post('/owner/password',async (req,res)=>{
-  const {currentPassword,newPassword}=z.object({currentPassword:z.string().min(1).max(256),newPassword:z.string().min(12).max(256)}).strict().parse(req.body);
+  const {currentPassword,newPassword}=z.object({currentPassword:pin,newPassword:pin}).strict().parse(req.body);
   const accountId=res.locals.account;
   await root.client.withSession(session=>session.withTransaction(async()=>{
     if(accountId) {
       const account=required(await root.accounts.findOne({_id:accountId},{session,projection:{passwordHash:1}}),'Owner unavailable.');
-      if(!verifyPassword(currentPassword,account.passwordHash)) throw new Problem(400,'Current password is incorrect.');
+      if(!verifyPassword(currentPassword,account.passwordHash)) throw new Problem(400,'Current PIN is incorrect.');
       await root.accounts.updateOne({_id:accountId},{$set:{passwordHash:passwordHash(newPassword)}},{session});
     } else {
       const owner=required(await root.owners.findOne({_id:'owner'},{session}),'Owner unavailable.');
-      if(!matchesLegacy(owner,currentPassword)) throw new Problem(400,'Current password is incorrect.');
-      await root.owners.updateOne({_id:'owner'},{$set:{username:legacyName(owner),password:'',passwordHash:passwordHash(newPassword)}},{session});
+      if(!owner.passwordHash || !verifyPassword(currentPassword,owner.passwordHash)) throw new Problem(400,'Current PIN is incorrect.');
+      await root.owners.updateOne({_id:'owner'},{$set:{password:'',passwordHash:passwordHash(newPassword)}},{session});
     }
   }));
   res.json({ok:true});
@@ -275,11 +302,13 @@ app.get('/property',async (_req,res)=>{
   res.json({...settings,contact:owner?.phoneNumber ?? settings?.contact ?? '',address2:owner?.address2 ?? '',city:owner?.city ?? ''});
 });
 app.put('/property',async (req,res)=>{
-  const {contact,...value} = property.parse(req.body);
+  const {contact:raw,...value} = property.parse(req.body);
+  const contact=raw===undefined ? undefined : loginPhone.parse(raw);
   const ownerFields={businessName:value.name,...(contact!==undefined && {phoneNumber:contact})};
   const floors = await db.rooms.distinct('floor',{deleted:{$ne:true}});
   if (floors.some(f=>Number(f)>value.floors)) throw new Problem(400,'A room already exists above that floor count.');
   await db.client.withSession(session=>session.withTransaction(async()=>{
+    if(contact!==undefined) await setLogin(session,res.locals.account,undefined,contact);
     await db.settings.updateOne({_id:'property'},{$set:value},{session});
     if(res.locals.account) await root.accounts.updateOne({_id:res.locals.account},{$set:ownerFields},{session});
     else await root.owners.updateOne({_id:'owner'},{$set:ownerFields},{session});
@@ -345,6 +374,7 @@ app.patch('/residents/:id/status', async (req,res) => {
   const {active} = z.object({active:z.boolean()}).parse(req.body);
   const result=await mutate(req.params.id,async(resident,_bills,session)=>{
     applyResidentStatus(resident,active);
+    await setLogin(session,res.locals.account,resident);
     await db.residents.updateOne({_id:resident._id},{$set:{statusHistory:resident.statusHistory,...(resident.moveOut?{moveOut:resident.moveOut}:{})},...(!resident.moveOut?{$unset:{moveOut:''}}:{})},{session});
     return {active,statusHistory:resident.statusHistory};
   });
@@ -362,7 +392,7 @@ app.get('/residents', async (req,res) => {
   }
   const result = await db.client.withSession(session => session.withTransaction(async () => {
     const count = await db.residents.countDocuments(filter,{session});
-    const items = await db.residents.find(filter,{session,projection:{photo:0,ledger:0,revision:0,aadhaarLast4:0,emergencyPhone:0}})
+    const items = await db.residents.find(filter,{session,projection:{photo:0,ledger:0,revision:0,customFields:0,aadhaar:0,aadhaarLast4:0,pinHash:0,emergencyPhone:0}})
       .sort({name:1,_id:1}).skip((number - 1) * pageSize).limit(pageSize).toArray();
     const options=number===1 ? {
       floors:await db.residents.distinct('floor',{}, {session}),
@@ -376,8 +406,30 @@ async function roomRate(floor:string,room:string,session:ClientSession) {
   const record = await db.rooms.findOne({_id:JSON.stringify([floor,room]),deleted:{$ne:true}},{session,projection:{defaultRent:1}});
   return record?.defaultRent;
 }
+// Keep suggestions independent of resident records. Only labels enter the shared collection.
+async function rememberFields(fields:Resident['customFields'],session:ClientSession) {
+  if(!fields?.length) return;
+  const updatedAt=new Date();
+  const operations=fields.map(({name})=>({updateOne:{
+    filter:{_id:name.toLowerCase()},update:{$set:{name,updatedAt}},upsert:true,
+  }}));
+  await db.fieldNames.bulkWrite(operations,{session});
+  await root.sharedFieldNames.bulkWrite(operations,{session});
+}
+app.get('/resident-field-names',async(req,res)=>{
+  const q=z.string().trim().max(100).default('').parse(req.query.q).toLowerCase();
+  const prefix=new RegExp('^'+q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));
+  const names=new Map<string,string>();
+  for(const source of [db.fieldNames,root.sharedFieldNames]) {
+    const rows=await source.find({_id:prefix}).sort({updatedAt:-1,_id:1}).limit(5).toArray();
+    for(const row of rows) if(!names.has(row._id)) names.set(row._id,row.name);
+    if(names.size===5) break;
+  }
+  res.json([...names.values()].slice(0,5));
+});
 app.post('/residents', async (req,res) => {
-  const {photo,advance,...fields} = profile.parse(req.body);
+  const {photo,advance,aadhaar,...fields} = profile.parse(req.body);
+  if(!aadhaar) throw new Problem(400,'Enter the 12-digit Aadhaar number.');
   const id = z.string().uuid().parse(req.body.key);
   if (!photo) throw new Problem(400,'Add a profile photo.');
   if (fields.moveIn > today()) throw new Problem(400,'Move-in must be today or earlier.');
@@ -387,14 +439,16 @@ app.post('/residents', async (req,res) => {
     const standardRent = await roomRate(fields.floor,fields.room,session);
     const defaultRent=fields.defaultRent ?? standardRent;
     if(defaultRent===undefined) throw new Problem(400,'Enter rent or select a priced room.');
-    const resident:Resident = {...fields,defaultRent,_id:id,photo,revision:0,statusHistory:[{status:'active',start:fields.moveIn}],
+    const resident:Resident = {...fields,aadhaar,defaultRent,_id:id,photo,revision:0,statusHistory:[{status:'active',start:fields.moveIn}],
       ...(standardRent!==undefined ? {standardRent} : {}),
       ledger:advance ? [{id:randomUUID(),kind:'advance',amount:advance,date:fields.moveIn}] : []};
+    await rememberFields(fields.customFields,session);
+    await setLogin(session,res.locals.account,resident);
     await db.residents.updateOne({_id:id},{$setOnInsert:resident},{upsert:true,session});
     await assignMissingCode(id,session);
     return required(await db.residents.findOne({_id:id},{session}),'Resident unavailable.');
   }));
-  res.status(201).json({...publicProfile(created),loginUsername:loginUsername(created,res.locals.account)});
+  res.status(201).json(publicProfile(created));
 });
 app.get('/residents/:id', async (req,res) => {
   const result = await db.client.withSession(session => session.withTransaction(async () => {
@@ -404,7 +458,7 @@ app.get('/residents/:id', async (req,res) => {
       await assignMissingCode(resident._id,session);
       resident.residentCode = (await db.residents.findOne({_id:resident._id},{session,projection:{residentCode:1}}))?.residentCode;
     }
-    return {...publicProfile(resident),loginUsername:loginUsername(resident,res.locals.account),ledger:resident.ledger,advance:advanceSummary(resident,bills),bills:summarize(bills).reverse()};
+    return {...publicProfile(resident),ledger:resident.ledger,advance:advanceSummary(resident,bills),bills:summarize(bills).reverse()};
   }));
   res.json(result);
 });
@@ -414,22 +468,28 @@ app.get('/residents/:id/photo', async (req,res) => {
   res.type(header.slice(5,header.indexOf(';'))).send(Buffer.from(encoded,'base64'));
 });
 app.put('/residents/:id', async (req,res) => {
-  const {advance,photo,...fields} = profile.parse(req.body);
+  const {advance,photo,aadhaar,...fields} = profile.parse(req.body);
   if (fields.moveIn > today()) throw new Problem(400,'Move-in must be today or earlier.');
   res.json(await mutate(req.params.id,async (resident,_bills,session) => {
     const sameRoom = resident.floor===fields.floor && resident.room===fields.room;
     const standardRent = (sameRoom ? resident.standardRent : undefined) ?? await roomRate(fields.floor,fields.room,session);
     const defaultRent = fields.defaultRent ?? (sameRoom ? resident.defaultRent : standardRent);
     if(defaultRent===undefined) throw new Problem(400,'Enter rent or select a priced room.');
-    const updated:Resident = {...fields,defaultRent,statusHistory:resident.statusHistory,...(standardRent!==undefined ? {standardRent} : {}),
+    const number=aadhaar ?? resident.aadhaar;
+    if(!number && !resident.pinHash && !resident.aadhaarLast4) throw new Problem(400,'Enter the 12-digit Aadhaar number.');
+    const credentials=number ? {aadhaar:number} : resident.pinHash ? {pinHash:resident.pinHash} : {aadhaarLast4:resident.aadhaarLast4};
+    await rememberFields(fields.customFields,session);
+    const updated:Resident = {customFields:resident.customFields ?? [],...fields,...credentials,defaultRent,statusHistory:resident.statusHistory,...(standardRent!==undefined ? {standardRent} : {}),
       ...(resident.residentCode ? {residentCode:resident.residentCode} : {}),
       photo:photo ?? resident.photo,_id:resident._id,ledger:resident.ledger,revision:resident.revision};
+    await setLogin(session,res.locals.account,updated);
     await db.residents.replaceOne({_id:resident._id},updated,{session});
     return publicProfile(updated);
   }));
 });
 app.delete('/residents/:id', async (req,res) => {
   res.json(await mutate(req.params.id,async (resident,bills,session) => {
+    await logins.deleteOne({_id:JSON.stringify([res.locals.account,resident._id])},{session});
     if (bills.length || resident.ledger.length) {
       applyResidentStatus(resident,false);
       await db.residents.updateOne({_id:resident._id},{$set:{moveOut:resident.moveOut,statusHistory:resident.statusHistory}},{session});
@@ -632,7 +692,7 @@ app.get('/me/profile',async (_req,res)=>{
   const person=required(await db.residents.findOne({_id:id},{projection:{
     name:1,photo:1,residentCode:1,floor:1,room:1,bed:1,moveIn:1,defaultRent:1,phone:1,address:1,emergencyPhone:1,occupation:1,
   }}),'Resident unavailable.');
-  res.json({...person,loginUsername:loginUsername(person,res.locals.account)});
+  res.json(person);
 });
 app.get('/me/payments',async (req,res)=>{
   const id=res.locals.residentId;
