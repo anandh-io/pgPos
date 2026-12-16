@@ -57,6 +57,25 @@ test('owner API workflows with an isolated MongoDB replica set', {skip:!uri,time
   await call('/owner/password','POST',{currentPassword:password,newPassword:'4321',confirmPassword:'4321'});
   await call('/login','POST',{phoneNumber:'8888888888',password},401);
   token=(await call('/login','POST',{phoneNumber:'8888888888',password:'4321'})).token;
+  await t.test('legacy owner and resident sharing a phone require a unique PIN match',async()=>{
+    const phoneNumber='8888888888';
+    const residents=db.collection<{_id:string;phone:string;moveIn:string;aadhaarLast4:string}>('residents');
+    const logins=db.collection<{_id:string;phone:string;residentId:string}>('phoneLogins');
+    const residentId=randomUUID();
+    await residents.insertOne({_id:residentId,phone:phoneNumber,moveIn:today(),aadhaarLast4:'0567'});
+    await logins.insertOne({_id:residentId,phone:phoneNumber,residentId});
+    try {
+      const signIn=(password:string,status=200)=>call('/api/login','POST',{phoneNumber,password},status);
+      assert.equal((await signIn('0567')).role,'resident');
+      assert.equal((await signIn('4321')).role,'owner');
+      await signIn('9999',401);
+      await residents.updateOne({_id:residentId},{$set:{aadhaarLast4:'4321'}});
+      await signIn('4321',401);
+    } finally {
+      await logins.deleteOne({_id:residentId});
+      await residents.deleteOne({_id:residentId});
+    }
+  });
   const id = randomUUID();
   const residentPath = '/residents/'+id;
   const year = Number(today().slice(0,4)) - (monthNow().slice(5) < '02' ? 1 : 0);

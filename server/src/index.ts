@@ -206,25 +206,25 @@ app.post('/login', async (req,res) => {
     attempt.count++;
     loginAttempts.set(bucket,attempt);
   }
-  const matches=await logins.find(activePhone(body.phoneNumber)).limit(2).toArray();
-  const login=matches.length===1 ? matches[0] : null;
+  const matches=await logins.find(activePhone(body.phoneNumber)).limit(3).toArray();
   const denied=new Problem(401,'Check your phone number and PIN.');
-  if(!login) throw denied;
+  const [login,other]=matches;
+  // Legacy owners and residents can share a phone within one property.
+  // Never choose between properties, duplicate roles or identical credentials.
+  if(!login || matches.length>2 || (other && (login.account!==other.account ||
+    Boolean(login.residentId)===Boolean(other.residentId)))) throw denied;
   const account=login.account ? await root.accounts.findOne({_id:login.account},{projection:{profileImage:0}}) : null;
   if(login.account && !account) throw denied;
   const data=account ? await workspaceFor(account) : root;
-  const owner=login.residentId ? null : account ?? await root.owners.findOne({_id:'owner'});
-  const ownerLogin=owner?.passwordHash && loginPhone.safeParse(owner.phoneNumber).data===body.phoneNumber && verifyPassword(body.password,owner.passwordHash);
-  const resident=login.residentId ? await data.residents.findOne({_id:login.residentId,moveIn:{$lte:today()},moveOut:{$not:{$lte:today()}}},{projection:{phone:1,aadhaar:1,aadhaarLast4:1,pinHash:1}}) : null;
-  if(resident) {
-    // Older records retain their previous login until the owner supplies all 12 digits.
-    const matchesPin=resident.aadhaar ? resident.aadhaar.slice(-4)===body.password :
-      resident.pinHash ? verifyPassword(body.password,resident.pinHash) : resident.aadhaarLast4===body.password;
-    if(!matchesPin || loginPhone.safeParse(resident.phone).data!==body.phoneNumber) throw denied;
-  }
-  if (!ownerLogin && !resident) {
-    throw denied;
-  }
+  const owner=matches.some(row=>!row.residentId) ? account ?? await root.owners.findOne({_id:'owner'}) : null;
+  const ownerLogin=Boolean(owner?.passwordHash && loginPhone.safeParse(owner.phoneNumber).data===body.phoneNumber && verifyPassword(body.password,owner.passwordHash));
+  const residentId=matches.find(row=>row.residentId)?.residentId;
+  const candidate=residentId ? await data.residents.findOne({_id:residentId,moveIn:{$lte:today()},moveOut:{$not:{$lte:today()}}},{projection:{phone:1,aadhaar:1,aadhaarLast4:1,pinHash:1}}) : null;
+  const resident=candidate && loginPhone.safeParse(candidate.phone).data===body.phoneNumber &&
+    (candidate.aadhaar ? candidate.aadhaar.slice(-4)===body.password :
+      candidate.pinHash ? verifyPassword(body.password,candidate.pinHash) : candidate.aadhaarLast4===body.password)
+    ? candidate : null;
+  if(ownerLogin===Boolean(resident)) throw denied;
   if(ownerLogin) await migrateLegacyPayments(data.bills);
   loginAttempts.delete(phoneKey);
   const ipAttempts=loginAttempts.get(key);
